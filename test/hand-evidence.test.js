@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Detector, fromLandmarks} from '../detector.js';
 import {handEvidence} from '../hand-evidence.js';
+import {CrossReview, pairedArms} from '../cross-review.js';
 
 // Frontal, unmirrored camera. The participant's left shoulder is on screen right.
 function sample(width=640,height=480,reach=32) {
@@ -17,7 +18,8 @@ function sample(width=640,height=480,reach=32) {
       const length=16+joint*6-Math.abs(finger)*2;
       landmarks.push(point(230-sign*(reach+length+finger*4),188-length+finger*4));
     }
-    hands.push({landmarks,handedness:side ? 'Left' : 'Right',score:.94});
+    // Raw worker labels follow the participant's wrists, Left at 15 and Right at 16.
+    hands.push({landmarks,handedness:side ? 'Right' : 'Left',score:.94});
   }
   return {pose,hands,read:()=>handEvidence([pose],hands,width,height)};
 }
@@ -38,12 +40,47 @@ test('same-frame wrists corroborate a covered face X without moving the Pose joi
   }
 });
 
+test('raw Left stays with Pose 15 and Right with 16 in either projection and result order',()=>{
+  for (const reflected of [false,true]) {
+    const {pose,hands}=sample();
+    if (reflected) {
+      for (const p of [...pose.slice(11),...hands.flatMap(h=>h.landmarks)]) p.x=1-p.x;
+    }
+    const arms=[13,14,15,16].map(i=>[pose[i].x*640,pose[i].y*480]);
+    const other=pose.map(p=>({...p,x:1-p.x}));
+    const [at15,at16]=hands;
+    for (const pair of [hands,[at16,at15]]) {
+      assert.deepEqual(handEvidence([pose],pair,640,480).map(p=>p.arms),[arms]);
+      assert.deepEqual(handEvidence([],pair,640,480),[]);
+      assert.deepEqual(handEvidence([pose,other],pair,640,480),[]);
+    }
+    const swapped=[{...at15,handedness:'Right'},{...at16,handedness:'Left'}];
+    assert.deepEqual(handEvidence([pose],swapped,640,480),[]);
+    assert.deepEqual(handEvidence([pose],swapped.reverse(),640,480),[]);
+  }
+});
+
+test('with a covered face only a held X yields a manual hint, never a V or an automatic event',()=>{
+  for (const [gesture,reach,expected] of [['X',32,[12]],['V',-72,[]]]) {
+    const {pose,hands,read}=sample(640,480,reach);
+    const review=new CrossReview(), primary=new Detector(), hints=[];
+    assert.equal(read().length,1,gesture);
+    assert.equal(pairedArms([pose],hands,640,480),null,'no nose for the other review path');
+    for (let i=0;i<25;i++) {
+      hands.reverse();
+      if (review.observe([pose],hands,640,480,i/10)) hints.push(i);
+      assert.deepEqual(primary.observe(fromLandmarks([pose],640,480),i/10).events,[],gesture);
+    }
+    assert.deepEqual(hints,expected,gesture);
+  }
+});
+
 test('requires two distinct reliable sides and two measurable Pose wrists',()=>{
   for (const edit of [
     (p,h)=>{h[1].score=.53;},
     (p,h)=>{h[0].score=NaN;},
     (p,h)=>{h[0].handedness=h[1].handedness;},
-    (p,h)=>{[h[1].handedness,h[0].handedness]=['Right','Left'];},
+    (p,h)=>{[h[0].handedness,h[1].handedness]=[h[1].handedness,h[0].handedness];},
     (p,h)=>{h.pop();},
     (p,h)=>{h[1].landmarks.pop();},
     (p,h)=>{delete h[0].landmarks[4];},

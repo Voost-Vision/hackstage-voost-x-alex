@@ -25,7 +25,8 @@ function pair(x=220,fists=false) {
       const step=i===0 ? 0 : 24+((i-1)%4)*(fists ? -5 : 6);
       return joint(wx-side*step,140-step);
     });
-    return {handedness:side===1 ? 'Right' : 'Left',landmarks,score:.98};
+    // As in body(), +1 is the participant's left arm (Pose 11/13/15).
+    return {handedness:side===1 ? 'Left' : 'Right',landmarks,score:.98};
   });
 }
 const quiet={events:[],active:[]};

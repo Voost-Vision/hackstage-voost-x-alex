@@ -169,7 +169,8 @@ test('off-centre crossed arms line up with unreflected hand evidence and monitor
     points[15+side]=point(320-sign*32,160);
     points[23+side]=point(320+sign*48,440);
     for (const i of [17,19,21]) points[i+side]=point(320-sign*48,144);
-    hands.push({handedness:side ? 'Left' : 'Right',score:.94,landmarks:
+    // Hands stay in the original crop, aligned with restored wrists 15 and 16.
+    hands.push({handedness:side ? 'Right' : 'Left',score:.94,landmarks:
       Array.from({length:21},(_,i)=>i ? point(192-sign*48,144) : point(192-sign*32,160))});
   }
   api.landmarks=[points];

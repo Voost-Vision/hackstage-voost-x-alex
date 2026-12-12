@@ -34,9 +34,9 @@ export function handEvidence(landmarks, hands, width, height) {
 
   const supported=pose.slice();
   for (const side of [0,1]) {
-    // GestureRecognizer's selfie labels are reversed on raw camera frames.
-    // Never assign sides by screen position, even when forearms cross.
-    const hand=hands.find(h=>h?.handedness===(side ? 'Left' : 'Right'));
+    // On the raw crop our GestureRecognizer labels match the participant's
+    // Pose chains: Left 11/13/15, Right 12/14/16, even when the arms cross.
+    const hand=hands.find(h=>h?.handedness===(side ? 'Right' : 'Left'));
     if (!reliable(hand?.score,.8) || !Array.isArray(hand.landmarks) || hand.landmarks.length!==21) return [];
     for (const point of hand.landmarks) if (!inside(point)) return [];
     const wrist=pose[15+side];
