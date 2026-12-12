@@ -1,5 +1,5 @@
 import { drawScene } from './scene.js';
-import { closePose, Detector, holdSeconds } from './detector.js';
+import { foregroundPoses, Detector, holdSeconds } from './detector.js';
 import { PoseControl } from './vision.js';
 import { HandOverlay } from './hands.js';
 import { liveGuidance, RecentAnalysis } from './guidance.js';
@@ -817,10 +817,9 @@ function monitor() {
             const started = performance.now();
             const pixels = analysisFrame(video, analysis.crop, analysis.size, input);
             const {poses, people, landmarks} = pose.run(pixels, seconds, canvas);
-            const recovered = sample.foreground === true && poses.length === 0 && landmarks.length === 1
-              ? closePose(landmarks, canvas.width, canvas.height) : null;
-            // Keep the original array on a miss: rejected joints are keyed by its identity.
-            const result = detector.observe(recovered ? [recovered] : poses, seconds);
+            const currentPoses = sample.foreground === true && landmarks.length === 1
+              ? foregroundPoses(poses, landmarks, canvas.width, canvas.height) : poses;
+            const result = detector.observe(currentPoses, seconds);
             if (mode==='camera' && run?.recording) recent.observe(run.recordingMs,landmarks,result);
             sample.landmarks = landmarks;
             sample.primary = episodes.frame(frame,landmarks,raw.canvas,result);

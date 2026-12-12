@@ -161,6 +161,11 @@ function quality(p) {
   return Math.min(p.visibility,p.presence ?? 1);
 }
 
+function singlePose(landmarks,w,h) {
+  return Array.isArray(landmarks) && landmarks.length===1 && Array.isArray(landmarks[0]) &&
+    [w,h].every(n=>Number.isFinite(n) && n>0);
+}
+
 function projection(elbow,wrist,tip) {
   const dx=wrist[0]-elbow[0], dy=wrist[1]-elbow[1];
   return (dx*(tip[0]-wrist[0])+dy*(tip[1]-wrist[1]))/Math.hypot(dx,dy);
@@ -199,8 +204,7 @@ function support(pose,side,pixel,span) {
 
 // Stateless single-pose fallback. No diagnostic or landmark is modified.
 export function closePose(landmarks,w,h,diagnostic={}) {
-  if (!Array.isArray(landmarks) || landmarks.length!==1 || !Array.isArray(landmarks[0]) ||
-      ![w,h].every(n=>Number.isFinite(n) && n>0)) return null;
+  if (!singlePose(landmarks,w,h)) return null;
   const [pose]=landmarks, pixel=p=>[p.x*w,p.y*h];
   if (quality(pose[11])<.78 || quality(pose[12])<.78) return null;
   const body=bodyAnchor([pixel(pose[11]),pixel(pose[12])]);
@@ -224,6 +228,115 @@ export function closePose(landmarks,w,h,diagnostic={}) {
   // features requires a crossing >12% from either end of BOTH segments
   // and enforces the head band, reach, symmetry and wrist separation.
   return connectedBody(candidate) && features(candidate)?.candidate ? candidate : null;
+}
+
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
+const det=(a,b)=>a[0]*b[1]-a[1]*b[0];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1];
+
+// Pose provides only three finger points. Require a compact group and
+// check its axis against each elbow before using it as fist evidence.
+function fist(tips,elbow,wrist,otherElbow,axis,s) {
+  if (!tips.every(Boolean)) return null;
+  const diameter=Math.max(distance(tips[0],tips[1]),distance(tips[0],tips[2]),distance(tips[1],tips[2]));
+  if (diameter<.005*s || diameter>.16*s) return null;
+  const hand=handCluster(tips,s);
+  const arm=sub(wrist,elbow), other=sub(wrist,otherElbow);
+  const direction=sub(hand.centre,wrist);
+  const reach=Math.hypot(...direction), length=Math.hypot(...arm);
+  if (reach<.055*s || reach>.34*s || reach>.6*length || diameter>1.1*reach) return null;
+  const forward=dot(arm,direction)/length;
+  const outward=dot(axis,direction)/s, up=-Math.sign(axis[0])*det(axis,direction)/s;
+  if (Math.min(outward,up)<.22*reach || forward<.75*reach ||
+      forward<=dot(other,direction)/Math.hypot(...other)+.10*reach ||
+      tips.some(q=>dot(arm,sub(q,wrist))<=0 || distance(q,wrist)>.4*s)) return null;
+  return hand;
+}
+
+// The caller selects foreground mode. Only Pose points from this frame
+// participate, including the three finger estimates on each side.
+export function fistAxis(landmarks,w,h,diagnostic={}) {
+  if (!singlePose(landmarks,w,h) || diagnostic?.foreground===false || diagnostic?.conflict) return null;
+  const [p]=landmarks;
+  const read=(i,min)=>quality(p[i])>=min ? [p[i].x*w,p[i].y*h] : null;
+  const shoulders=[read(11,.85),read(12,.85)];
+  const body=bodyAnchor(shoulders);
+  if (!body || body.span<Math.max(46,.18*Math.min(w,h)) || body.crown[1]<=0) return null;
+  const s=body.span;
+  const arms=[read(13,.30),read(14,.30),read(15,.08),read(16,.08)];
+  if (!arms.every(Boolean)) return null;
+  const pose={...body,shoulders,arms,hips:[read(23,.8),read(24,.8)],
+    shoulderClaims:shoulders,claims:arms,multiple:false};
+  if (!connectedBody(pose)) return null;
+  const raw=features(pose);
+  if (!raw) return null;
+  const {vector}=raw;
+  const [interior,angle,,rise,,offset,clearance,ratio]=vector;
+  // features measures both segment parameters on the original wrists.
+  // Exclude endpoint contact even after projection roundoff.
+  if (interior<=1e-9 || angle<=.58 || rise<=.18 || offset>.22 ||
+      clearance<-.25-1e-9 || clearance>=.85 || ratio<.55) return null;
+  const [a,b,u,v]=arms, x=sub(u,a), y=sub(v,b);
+  const t=det(sub(b,a),y)/det(x,y);
+  pose.cross=[a[0]+t*x[0],a[1]+t*x[1]];
+
+  // Horizontal follows shoulder 11 to 12, including in a mirrored frame.
+  const axis=sub(shoulders[1],shoulders[0]);
+  const across=q=>dot(sub(q,shoulders[0]),axis)/(s*s)-.5;
+  const above=q=>-Math.sign(axis[0])*det(axis,sub(q,shoulders[0]))/(s*s);
+  const gap=across(b)-across(a);
+  if (Math.min(-across(a),across(b))<.10 || gap<.30 || gap>1.55 ||
+      Math.min(above(a),above(b))<.08 || Math.abs(above(a)-above(b))>.36 ||
+      across(u)<=across(v) || Math.abs(above(u)-above(v))>.40) return null;
+  for (const [shoulder,elbow,wrist] of [[shoulders[0],a,u],[shoulders[1],b,v]]) {
+    const upper=distance(shoulder,elbow)/s, forearm=distance(elbow,wrist)/s;
+    if (upper<.12 || upper>1.30 || forearm<.32 || forearm>1.45 ||
+        upper<.15*forearm || upper>2.4*forearm) return null;
+  }
+  // With the face covered, the nominal eye line is .45 spans up from
+  // the shoulders. Clear face points can only raise the forehead floor.
+  const eyes=[read(2,.62),read(5,.62)], nose=read(0,.78);
+  const height=above(pose.cross);
+  if (eyes.every(Boolean) && height<(above(eyes[0])+above(eyes[1]))/2+.08-1e-9) return null;
+  if (nose && (height<above(nose)+.14-1e-9 || Math.abs(across(nose)-across(pose.cross))>.40)) return null;
+  const tips=side=>[17,19,21].map(i=>read(i+side,Number.EPSILON));
+  pose.hands=[fist(tips(0),a,u,b,axis,s),fist(tips(1),b,v,a,sub(shoulders[0],shoulders[1]),s)];
+  if (!pose.hands.every(Boolean)) return null;
+  const [l,r]=pose.hands.map(hand=>across(hand.centre));
+  if (Math.min(l,-r)<.06 || l-r<.20 || l-r>1.5) return null;
+  // Only the two opening statistics can use the measured fists. Keep
+  // intersection, angle, rise, height, symmetry and joint positions intact.
+  vector[2]=Math.min(1,l-r);
+  vector[10]=Math.min(1,2*Math.min(l,-r));
+  return score(vector,weights)>=threshold ? {pose,vector} : null;
+}
+
+function qualifies(f) {
+  return f?.candidate && score(f.vector,weights)>=threshold;
+}
+
+// Bind the second vector only to this exact, newly measured frame. Neither
+// a copied pose nor a caller-supplied field can carry it to another body.
+const fistVectors=new WeakMap();
+function freezeFrame(value) {
+  if (value && typeof value==='object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const part of Object.values(value)) freezeFrame(part);
+  }
+  return value;
+}
+
+export function foregroundPoses(poses,landmarks,w,h) {
+  const estimates=frameEstimates.get(poses) ?? poses;
+  if (!singlePose(landmarks,w,h) || estimates.length>1 || estimates[0]?.multiple) return poses;
+  if (poses[0] && qualifies(features(poses[0]))) return poses;
+  const close=closePose(landmarks,w,h);
+  if (close && qualifies(features(close))) return [close];
+  const axis=fistAxis(landmarks,w,h);
+  if (!axis) return poses; // frameEstimates is keyed by the original array.
+  const frame=freezeFrame([axis.pose]);
+  fistVectors.set(frame,axis.vector);
+  return frame;
 }
 
 // Check each available forearm before discarding incomplete estimates.
@@ -382,7 +495,11 @@ export class Detector {
     this.tracks = this.tracks.filter(o => time-o.seen <= (o.latched ? 1.5 : maxGap)+epsilon);
     for (const o of this.tracks) if (time-o.seen>maxGap+epsilon) { o.rest=null; o.count=0; }
     const estimates=frameEstimates.get(poses) ?? poses;
-    const accepted=independentPoses(poses);
+    // At a narrow crossing both wrists can be equally near a fist. Only
+    // this single verified frame has already checked each axis against
+    // both elbows. Keep the ordinary shoulder and torso checks.
+    const vector=fistVectors.get(poses);
+    const accepted=independentPoses(poses,!!vector);
     const rejected=estimates.filter(p=>!accepted.includes(p));
     for (const track of this.tracks) {
       if (track.count && !track.latched && rejected.some(p=>interruptsHold(p,estimates,track))) {
@@ -391,6 +508,7 @@ export class Detector {
       }
     }
     const people = accepted.map(describe).filter(({f}) => f && f.s>=46);
+    if (vector && people.length===1) Object.assign(people[0].f,{candidate:true,vector});
     const events=[], active=[];
     const solo = continuous && estimates.length===1 && !estimates[0].multiple && this.tracks.length===1;
     const matched = associate(people,this.tracks,previous,dt,solo);
@@ -422,7 +540,7 @@ export class Detector {
            points.some((p,i)=>distance(p,track.points[i])>.16*f.s))) track.count=0;
       rememberPose(track,person,time,solo && observed>0 &&
         (retained || (track.count && f.candidate && !f.partial)));
-      const yes = f.candidate && score(f.vector,weights)>=threshold;
+      const yes = qualifies(f);
       if (!yes) {
         track.count=0;
         // A low score breaks confirmation, but a complete, still crossed

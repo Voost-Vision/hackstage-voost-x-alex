@@ -115,11 +115,27 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
     ...(focus ? laptopFocus : {numPoses:maxPeople,minPoseDetectionConfidence:.5}),
     minPosePresenceConfidence:.5,minTrackingConfidence:.5,
   };
-  let gl, api, mirror, stamp=-1;
+  let gl, api, mirror, padding, stamp=-1;
   let black, sawFramedBody=false, tinyFrames=0, lastSample=-Infinity, retryAt=0;
+  function torsoInput(frame) {
+    const width = frame.videoWidth ?? frame.width, height = frame.videoHeight ?? frame.height;
+    if (!(width > height && height > 0)) return;
+    padding ??= document.createElement('canvas').getContext('2d');
+    if (!padding?.canvas || !padding.drawImage || !padding.fillRect || padding.isContextLost?.()) return;
+    const {canvas} = padding, bottom = Math.round(height * 1.6);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== bottom) canvas.height = bottom;
+    padding.globalCompositeOperation = 'copy';
+    padding.drawImage(frame,0,0,width,height);
+    padding.globalCompositeOperation = 'source-over';
+    padding.fillStyle = '#353535';
+    padding.fillRect(0,height,width,bottom-height);
+    return {canvas,scaleY:bottom/height};
+  }
   function close() {
     try { api?.close(); } catch { /* A lost context must not block stopping the source. */ }
     if (mirror) mirror.canvas.width = mirror.canvas.height = 0;
+    if (padding?.canvas) padding.canvas.width = padding.canvas.height = 0;
     if (black) black.width = black.height = 0;
     if (full && gl) {
       try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* Already lost. */ }
@@ -162,7 +178,7 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
   }
   return {
     variant:full ? 'full' : gl ? 'heavy' : 'lite', focus, close,
-    run(frame,time,monitor=frame){
+    run(frame,time,monitor=frame,torsoFrame=false){
       if (gl?.isContextLost()) throw Error('WebGL');
       const next=Math.max(stamp+1,Math.round(time*1000));
       // Give VIDEO a miss before the next image, only in a free millisecond.
@@ -175,9 +191,13 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
         retryAt=next+1000;
       }
       stamp=next;
-      const input = mirror ? reflectedFrame(frame,mirror) : frame;
-      const {landmarks}=api.detectForVideo(input,stamp);
+      const padded = variant === 'auto' && torsoFrame ? torsoInput(frame) : null;
+      const input = mirror ? reflectedFrame(frame,mirror) : padded?.canvas ?? frame;
+      let {landmarks}=api.detectForVideo(input,stamp);
       if (full && gl.isContextLost()) throw Error('WebGL');
+      // Only height changed. Preserve depth and keep off-screen joints outside the monitor.
+      if (padded) landmarks = landmarks.map(points=>points.map(p=>
+        Number.isFinite(p?.y) ? {...p,y:p.y*padded.scaleY} : p));
       if (black && time>lastSample) {
         lastSample=time;
         const view=shoulderView(landmarks,monitor);
@@ -207,11 +227,39 @@ export class PoseControl {
     this.automatic = hasAuto && laptop;
     select.value = this.automatic ? 'auto' : 'lite';
     select.onchange = () => this.setState('ready');
+    this.torso = globalThis.document?.getElementById?.('torsoFrame');
+    if (this.torso) {
+      this.torso.checked = false;
+      this.updateTorso();
+      globalThis.window?.addEventListener?.('hashchange',()=>this.updateTorso());
+      globalThis.window?.addEventListener?.('popstate',()=>this.updateTorso());
+    }
+  }
+
+  torsoAvailable() {
+    if (!this.automatic || this.select.value !== 'auto') return false;
+    if (this.model && !(this.model.variant === 'heavy' && this.model.focus)) return false;
+    const source = document.getElementById?.('source')?.dataset?.source;
+    if (source !== 'camera' && source !== 'video') return false;
+    // The DJI receiver also calls its source "camera".
+    const url = new URL(location.href);
+    return document.documentElement?.dataset?.drone !== '1' && document.body?.dataset?.drone !== '1'
+      && url.hash !== '#drone' && !url.searchParams.getAll('drone').includes('1');
+  }
+
+  updateTorso() {
+    if (!this.torso) return;
+    const show = this.torsoAvailable();
+    if (this.torso.parentElement) this.torso.parentElement.hidden = !show;
+    this.torso.hidden = !show;
+    this.torso.disabled = !show || this.select.disabled || Boolean(this.model);
+    if (!show) this.torso.checked = this.useTorso = false;
   }
 
   setState(phase) {
     if (phase === 'ready') this.warning = '';
     this.select.disabled = phase === 'loading' || Boolean(this.model);
+    this.updateTorso();
     const variant = this.model?.variant ?? this.select.value;
     const label = labels[variant];
     const hint = variant === 'full' ? closeUp : focusHint;
@@ -231,6 +279,8 @@ export class PoseControl {
     if (this.model) return;
     let loaded;
     const mode = this.select.value;
+    if (this.torso) this.torso.disabled = true;
+    this.useTorso = this.torso?.checked === true && this.torsoAvailable();
     if (mode === 'full' || mode === 'heavy' || (mode === 'auto' && this.automatic)) {
       try {
         loaded = await makeCameraModel(4,mode,this.create);
@@ -250,13 +300,15 @@ export class PoseControl {
         throw error;
       }
     }
-    if (current()) this.model = loaded;
-    else loaded.close();
+    if (current()) {
+      this.model = loaded;
+      this.updateTorso();
+    } else loaded.close();
   }
 
   run(frame,time,monitor) {
     try {
-      return this.model.run(frame,time,monitor);
+      return this.model.run(frame,time,monitor,this.useTorso && this.torsoAvailable());
     } catch (error) {
       // Do not mix two trackers in a hold already in progress.
       const {variant} = this.model;
