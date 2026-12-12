@@ -1,71 +1,199 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Detector, fromLandmarks, markerPoses } from '../detector.js';
+import {Detector, fromLandmarks, markerPoses} from '../detector.js';
+import {features} from '../geometry.js';
 
-const crossed = [[40,100],[160,100],[49,177],[151,177],[145,71],[55,71]];
-const open = [...crossed.slice(0,4), [55,71],[145,71]];
-const pixels = poses => poses.map(pose => pose.map(point => point.map(Math.round)));
+const high = {
+  crown:[200,150], span:100,
+  shoulders:[[150,230],[250,230]],
+  arms:[[164,140],[236,140],[224,85],[176,85]],
+};
+const open = {...high, arms:[[164,140],[236,140],[120,85],[280,85]]};
+const hidden = {...high, shoulders:[null,null]};
+const lower = dy => ({...high, arms:high.arms.map(([x,y]) => [x,y+dy])});
 
-function sample(detector, poses, start, end) {
+function sample(detector, poses, start=0, end=40) {
   const events = [];
-  for (let i = start; i <= end; i++) events.push(...detector.observe(poses,i / 10).events);
+  for (let i=start;i<=end;i++) events.push(...detector.observe(poses,i/10).events);
   return events;
 }
 
-test('brief arm crossing is ignored, a sustained X triggers once per gesture', () => {
+test('a brief crossing is ignored and a held overhead X only signals again after release', () => {
   const detector = new Detector();
-  assert.equal(sample(detector, [crossed], 0, 5).length, 0);
+  assert.equal(sample(detector, [high], 0, 5).length, 0);
   assert.equal(sample(detector, [open], 6, 20).length, 0);
-  const [event, ...extra] = sample(detector, [crossed], 21, 65);
+  const [event, ...extra] = sample(detector, [high], 21, 65);
   assert.equal(event.time, 3.3);
+  assert.equal(event.sustained, true);
   assert.equal(extra.length, 0);
   assert.equal(sample(detector, [open], 66, 78).length, 0);
-  assert.equal(sample(detector, [crossed], 79, 112).length, 1);
+  assert.equal(sample(detector, [high], 79, 112).length, 1);
 });
 
 test('missing elbows interrupt the hold without duplicating an already signalled X', () => {
   const detector = new Detector();
-  sample(detector, [crossed], 0, 8);
+  sample(detector, [high], 0, 8);
   assert.equal(detector.observe([], 0.9).visible, 0);
-  assert.equal(sample(detector, [crossed], 10, 21).length, 0);
-  assert.equal(sample(detector, [crossed], 22, 38).length, 1);
+  assert.equal(sample(detector, [high], 10, 21).length, 0);
+  assert.equal(sample(detector, [high], 22, 38).length, 1);
   sample(detector, [], 39, 45);
-  assert.equal(sample(detector, [crossed], 46, 70).length, 0);
+  assert.equal(sample(detector, [high], 46, 70).length, 0);
 });
 
-test('low confidence or out-of-frame joints yield no visible pose', () => {
-  const pose = [];
-  crossed.forEach(([x,y],i) => { pose[i+11] = {x:x/200, y:y/200, visibility:.95}; });
-  assert.deepEqual(pixels(fromLandmarks([pose], 200, 200)), [crossed]);
-  pose[15].visibility = .2;
-  assert.deepEqual(fromLandmarks([pose], 200, 200), []);
-  pose[15].visibility = .95;
-  pose[13].x = -1;
-  assert.deepEqual(fromLandmarks([pose], 200, 200), []);
-});
-
-test('mirrored camera coordinates and separate poses retain independent holds', () => {
-  const mirror = crossed.map(([x,y]) => [520-x,y]);
+test('a high X remains observable when the crowd covers the shoulders', () => {
   const detector = new Detector();
-  assert.equal(sample(detector, [crossed, mirror], 0, 40).length, 2);
-  assert.equal(sample(detector, [open, mirror], 41, 52).length, 0);
-  assert.equal(sample(detector, [crossed, mirror], 53, 75).length, 1);
+  assert.equal(detector.observe([hidden],0).partial,true);
+  assert.equal(sample(detector,[high],1,6).length,0);
+  const [event,...extra] = sample(detector,[hidden],7,34);
+  assert.equal(event.time,1.2);
+  assert.equal(event.partial,true);
+  assert.equal(extra.length,0);
+  assert.equal(sample(detector,[high],35,60).length,0);
 });
 
-test('synthetic markers need connected forearms in the pixels', () => {
-  const frame = {width:200, height:200, data:new Uint8ClampedArray(200 * 200 * 4)};
-  const paint = (x,y,color) => frame.data.set(color,4 * (Math.round(y)*200+Math.round(x)));
-  crossed.forEach(([x,y],i) => {
-    const color = [[255,53,181],[0,237,164],[255,220,32]][Math.floor(i/2)];
-    for(let dx=-5;dx<=5;dx++)for(let dy=-5;dy<=5;dy++)paint(x+dx,y+dy,color);
-  });
-  assert.deepEqual(markerPoses(frame), []);
-  for(const i of [2,3]){
-    const [x,y] = crossed[i], [u,v] = crossed[i+2];
-    for(let j=1;j<=9;j++)paint(x+(u-x)*j/10,y+(v-y)*j/10,[72,200,255]);
+test('an uncertain start is disclosed even if shoulders reappear by the time of the alert', () => {
+  const detector=new Detector();
+  sample(detector,[hidden],0,6);
+  assert.equal(sample(detector,[high],7,19)[0].partial,true);
+  sample(detector,[open],20,31);
+  assert.equal(sample(detector,[high],32,55)[0].partial,false);
+});
+
+test('missing time cannot count towards a hold', () => {
+  const detector = new Detector();
+  sample(detector,[high],0,9);
+  assert.equal(sample(detector,[high],25,36).length,0);
+  assert.equal(sample(detector,[high],37,49).length,1);
+});
+
+test('the crossing itself must clear the crown, even with both wrists above it', () => {
+  assert.ok(features(high).candidate);
+  for (const [label,pose] of Object.entries({
+    chest: lower(150), face: lower(75), forehead: lower(42), barelyAbove: lower(35),
+    lowElbow: {...high,arms:[[164,187],[236,130],[224,58],[176,82]]},
+    downward: {...high,arms:[[164,85],[236,85],[224,140],[176,140]]},
+    vee: open,
+    applause: {...high,arms:[[164,140],[236,140],[203,85],[197,85]]},
+    wave: {...high,arms:[[164,140],[236,290],[224,85],[240,345]]},
+    offCenter: {...hidden,arms:high.arms.map(([x,y]) => [x+22,y])},
+    farApart: {...hidden,arms:[[104,140],[296,140],[224,85],[176,85]]},
+  })) {
+    assert.equal(sample(new Detector(),[pose]).length,0,label);
+    assert.equal(sample(new Detector(),[{...pose,shoulders:[null,null]}]).length,0,label+' obscured');
   }
-  assert.deepEqual(pixels(markerPoses(frame)), [crossed]);
+  assert.equal(sample(new Detector(),[{...hidden,crown:null}]).length,0);
+});
+
+function landmarks(width=400,height=350,mirror=false) {
+  const pose = [];
+  function set(i,[x,y]) {
+    pose[i] = {x:(mirror ? width-x : x)/width,y:y/height,visibility:.95,presence:.95};
+  }
+  set(0,[200,194]);
+  set(2,[191,185]); set(5,[209,185]);
+  set(7,[180,185]); set(8,[220,185]);
+  [...high.shoulders,...high.arms].forEach((p,i) => set(11+i,p));
+  return pose;
+}
+
+test('camera geometry works in pixels across landscape, portrait and mirrored frames', () => {
+  for (const [w,h] of [[960,540],[540,960]]) for (const mirror of [true,false]) {
+    const pose = landmarks(w,h,mirror);
+    const visible = fromLandmarks([pose],w,h);
+    assert.equal(sample(new Detector(),visible).length,1);
+    pose[11].visibility=.1;
+    const one = fromLandmarks([pose],w,h);
+    assert.equal(sample(new Detector(),one)[0].partial,true);
+    pose[12]=null;
+    const occluded = fromLandmarks([pose],w,h);
+    assert.equal(sample(new Detector(),occluded)[0].partial,true);
+    pose[13].visibility=.7;
+    assert.equal(fromLandmarks([pose],w,h).length,0);
+  }
+});
+
+test('either bilateral face pair can anchor the crown, with a matching nose', () => {
+  for (const [i,j] of [[2,5],[7,8]]) {
+    const pose=landmarks();
+    pose[11]=pose[12]=pose[i]=pose[j]=null;
+    assert.equal(sample(new Detector(),fromLandmarks([pose],400,350)).length,1);
+    pose[0].x=.9;
+    assert.deepEqual(fromLandmarks([pose],400,350),[]);
+  }
+});
+
+test('a lower X in camera landmarks is rejected even with an occluded torso', () => {
+  for (const dy of [42,75,150]) {
+    const pose=landmarks();
+    for (const i of [13,14,15,16]) pose[i].y+=dy/350;
+    assert.equal(sample(new Detector(),fromLandmarks([pose],400,350)).length,0);
+    pose[11]=pose[12]=null;
+    assert.equal(sample(new Detector(),fromLandmarks([pose],400,350)).length,0);
+  }
+});
+
+test('isolated limbs, cropped, nonfinite or low confidence landmarks cannot trigger', () => {
+  for (const change of [
+    p => {p[0]=null;},
+    p => {p[2]=p[5]=p[7]=p[8]=null;},
+    p => {p[15].visibility=.2;},
+    p => {p[14].presence=.1;},
+    p => {p[13].x=-1;},
+    p => {p[16].y=NaN;},
+    p => {p[7].x=.05; p[8].x=.95;},
+  ]) {
+    const pose=landmarks();
+    change(pose);
+    assert.deepEqual(fromLandmarks([pose],400,350),[]);
+  }
+});
+
+test('never join different people or count a shared arm twice', () => {
+  const left=landmarks(), right=landmarks();
+  left[14]=left[16]=null;
+  right[13]=right[15]=null;
+  assert.deepEqual(fromLandmarks([left,right],400,350),[]);
+  const conflict = {...high, arms:[[160,125], high.arms[1], [230,90], high.arms[3]]};
+  assert.equal(sample(new Detector(),[high,conflict]).length,0);
+  const mirror = fromLandmarks([landmarks(620,350,true)],620,350)[0];
   const detector = new Detector();
-  for(let i=0;i<12;i++) assert.equal(detector.step(frame,i/10).event,false);
-  assert.equal(detector.step(frame,1.2).event,true);
+  assert.equal(sample(detector, [high,mirror], 0, 40).length, 2);
+  assert.equal(sample(detector, [open,mirror], 41, 52).length, 0);
+  assert.equal(sample(detector, [high,mirror], 53, 75).length, 1);
+});
+
+function frameFor({head=true,shoulders=true,upper=true,forearms=true}={}) {
+  const frame = {width:400,height:350,data:new Uint8ClampedArray(400*350*4)};
+  const paint = (x,y,color) => frame.data.set(color,4*(Math.round(y)*400+Math.round(x)));
+  function mark([x,y],color) {
+    for(let dx=-5;dx<=5;dx++) for(let dy=-5;dy<=5;dy++) paint(x+dx,y+dy,color);
+  }
+  function link([x,y],[u,v],color) {
+    for(let j=1;j<=9;j++) paint(x+(u-x)*j/10,y+(v-y)*j/10,color);
+  }
+  for(const i of [0,1]) {
+    if (head) mark([180+40*i,185],[157,244,255]);
+    if (shoulders) mark(high.shoulders[i],[255,53,181]);
+    mark(high.arms[i],[0,237,164]);
+    mark(high.arms[i+2],[255,220,32]);
+    if (upper) link(high.shoulders[i],high.arms[i],[146,172,255]);
+    if (forearms) link(high.arms[i],high.arms[i+2],[72,200,255]);
+  }
+  return frame;
+}
+
+test('synthetic pixels require a head and connected arms, even when shoulders are hidden', () => {
+  for (const missing of [{head:false},{upper:false},{forearms:false},{shoulders:false,upper:false}]) {
+    assert.deepEqual(markerPoses(frameFor(missing)),[]);
+  }
+  for(const shoulders of [true,false]) {
+    const frame = frameFor({shoulders});
+    assert.equal(markerPoses(frame).length,1);
+    const detector = new Detector();
+    for(let i=0;i<12;i++) assert.equal(detector.step(frame,i/10).event,false);
+    const result = detector.step(frame,1.2);
+    assert.equal(result.event,true);
+    assert.equal(result.partial,!shoulders);
+    assert.equal(detector.step(frame,1.3).event,false);
+  }
 });

@@ -46,43 +46,60 @@ export function drawScene(ctx, seconds) {
     }
     if(i%3===0) line(x-8,y+28,x+5,y+32,3,i%2?'#885acc':'#288ba6');
   }
-  const pair=gate(20,30,.8),dance=gate(10,19);
-  const cross=Math.max(gate(5,9),gate(31,37),gate(46,51),gate(14.1,14.3,.12));
+  const pair=gate(20,29.8,.8), vee=gate(10,14.7,.5), clap=gate(15.5,19);
+  const high=Math.max(gate(5,9,.7),gate(14.1,14.3,.28),gate(31,37,.7),gate(46,51,.7));
+  const chest=gate(42,45), face=gate(52,55), wave=gate(56,59);
+  const mix=(a,b,k)=>a+(b-a)*k;
   const marks=[];
   function person(x,y,side,shirt,skin){
     line(x-29,y+132,x-40,570,54,'#131d32');line(x+29,y+132,x+40,570,54,'#131d32');
     line(x,y+42,x,y+132,131,shirt);line(x-56,y+6,x+56,y+6,38,shirt);
-    line(x,y-38,x,y+5,35,skin);dot(x,y-65,43,'#151931');dot(x,y-60,36,skin);
-    dot(x-10,y-84,27,'#151931');dot(x+16,y-88,21,'#151931');
-    line(x-7,y-42,x+6,y-42,2,'#763f50');
+    line(x,y-38,x,y+5,31,skin);dot(x,y-60,34,'#151931');dot(x,y-53,30,skin);
+    dot(x-10,y-75,21,'#151931');dot(x+14,y-78,16,'#151931');
+    line(x-7,y-38,x+6,y-38,2,'#763f50');
     for(const s of [-1,1]){
-      dot(x+s*14,y-58,3,'#22223b');line(x+s*29,y+7,x,y+76,3,'#e1deec');
+      dot(x+s*11,y-53,3,'#22223b');line(x+s*29,y+7,x,y+76,3,'#e1deec');
+      dot(x+s*24,y-54,9,'#17162b');dot(x+s*24,y-54,7,'#9df4ff');
     }
     rect(x-12,y+73,24,32,'#c7e4f4');rect(x-8,y+79,16,8,'#46578b');
     for(const s of [-1,1]){
-      const inner=s===side?pair:0, beat=sin(t*4+s*1.6);
-      const upper=(.13+dance*(1.36+.44*beat))*(1-cross)-.115*cross+.25*inner;
-      const a=(.06*sin(t*2+s)+dance*(1.98+.56*beat))*(1-cross)-2.41*cross+2.42*inner;
-      const sx=x+s*60,ex=sx+s*78*sin(upper),ey=y+78*cos(upper);
-      const wx=ex+s*143*sin(a),wy=ey+143*cos(a);
-      line(sx,y,ex,ey,31,shirt);line(ex,ey,wx,wy,25,'#173455');
-      line(ex,ey,wx,wy,20,'#48c8ff');dot(wx+s*8*sin(a),wy+8*cos(a),13,skin);
+      const inner=s===side?pair:0, waving=s===1?wave:0;
+      // Angles measured from the downward vertical. Both upper arms rise
+      // alongside the head before the forearms cross above the hair.
+      let upper=.13, lower=.06*sin(t*2+s);
+      for(const [amount,arm,forearm] of [
+        [vee,2.67,2.8], [clap,3.04,3.77+.11*sin(t*12)],
+        [inner,2.95,2.18], [waving,2.46,3.14+.62*sin(t*8)],
+        [chest,-.16,-2.32], [face,3.26,3.97], [high,3.30,3.97],
+      ]){
+        upper=mix(upper,arm,amount);lower=mix(lower,forearm,amount);
+      }
+      const sx=x+s*60,ex=sx+s*108*sin(upper);
+      // The arms point towards the viewer during the face-level distractor.
+      const ey=y+mix(108*cos(upper),-11,face);
+      const wx=ex+s*94*sin(lower),wy=ey+94*cos(lower);
+      line(sx,y,ex,ey,26,shirt);line(sx,y,ex,ey,5,'#92acff');
+      line(ex,ey,wx,wy,24,'#173455');line(ex,ey,wx,wy,19,'#48c8ff');
+      line(wx,wy,wx+s*21*sin(lower),wy+21*cos(lower),21,skin);
       marks.push([sx,y,'#ff35b5'],[ex,ey,'#00eda4'],[wx,wy,'#ffdc20']);
     }
   }
-  const sway=6*sin(t*1.7)+15*dance*sin(t*4);
-  const x=480-129*pair+sway,y=254+3*cos(t*2)+11*dance*cos(t*7);
+  const sway=6*sin(t*1.7)+10*vee*sin(t*4);
+  const x=480-129*pair+sway,y=304+3*cos(t*2)+6*vee*cos(t*7);
   person(x,y,1,'#354cb6','#edb18f');
   if(pair>0)person(1150-541*pair+sway,y+4,-1,'#a64469','#bb795e');
   for(const [mx,my,color] of marks){
     dot(mx,my,9,'#17162b');dot(mx,my,7,color);
   }
-  const mask=gate(30.8,37.25,.4);
-  if(mask>0){
-    const left=985+(x+20-985)*mask;
-    rect(left,0,92,540,'#11192b');rect(left,0,5,540,'#647594');
-    rect(left+76,0,12,540,'#263450');
-    for(let i=0;i<6;i++)line(left+9,i*100,left+70,i*100+80,7,'#27324a');
+  const crowd=gate(30.9,37.25,.5);
+  if(crowd>0){
+    for(let i=0;i<4;i++){
+      const cx=x+(i-1.5)*96, cy= mix(630,334+5*sin(t*3+i),crowd);
+      const color=i%2?'#171936':'#202343';
+      line(cx-45,cy+96,cx+45,cy+96,104,color);
+      dot(cx,cy,51,color);line(cx,cy,cx,cy+175,74,color);
+      line(cx-12,cy-40,cx+9,cy-42,4,'#474e85');
+    }
   }
   c.restore();
 }

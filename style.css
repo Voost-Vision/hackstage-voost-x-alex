@@ -15,7 +15,8 @@ i{width:7px;height:7px;border-radius:100%;background:var(--lime);box-shadow:0 0 
 h1,h2,h3,p{margin:0}
 h1{font-size:clamp(26px,3vw,36px);line-height:1.25;letter-spacing:-.04em;font-weight:620}
 p{font-size:14px;color:var(--muted);margin-top:5px}
-nav{padding:4px;border:1px solid var(--line);border-radius:14px;background:#111515}
+.intro p{max-width:62ch}.intro strong{color:#e4e9e9}
+nav{flex:none;padding:4px;border:1px solid var(--line);border-radius:14px;background:#111515}
 button,select{border:1px solid var(--line);border-radius:9px;min-height:44px;background:#1b2221;cursor:pointer;justify-content:center;gap:8px;color:#e4e9e9;font:inherit;font-size:14px;line-height:1.3;font-weight:600;padding:8px 14px;touch-action:manipulation;transition:background .16s}
 button:hover{background:#29312f}
 button:focus-visible,select:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
@@ -31,7 +32,7 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 .screen{position:relative;background:#060808;aspect-ratio:16/9;flex:auto;overflow:hidden}
 #screen{position:absolute;width:100%;height:100%;object-fit:contain;inset:0}
 #video{position:absolute;inset:0;width:1px;height:1px;opacity:.01;pointer-events:none}
-.overlay{position:absolute;top:15px;left:15px;right:15px;display:flex;justify-content:space-between;pointer-events:none;color:white;z-index:1}
+.overlay{display:flex;justify-content:space-between;padding:0 6px;background:#0b0d17;color:white}
 #source{color:var(--lime)}
 #source[data-source=demo]{color:var(--amber)}
 #source[data-source=video]{color:#a1dbff}
@@ -99,7 +100,7 @@ form{margin-top:18px;gap:10px;justify-content:end;flex-wrap:wrap}
   .intro p{font-size:13px}
   .controls{gap:8px;padding:10px}
   #play{min-width:90px;padding:6px 11px}
-  .overlay{top:9px;left:9px;right:9px;font-size:10px}
+  .overlay{font-size:10px}
   .signal{padding:11px 12px;font-size:13px;flex-wrap:wrap}
   #quality{font-size:12px}
   aside{padding:0 14px}.side-head{padding:12px 0}
@@ -108,7 +109,7 @@ form{margin-top:18px;gap:10px;justify-content:end;flex-wrap:wrap}
   .summary{display:block}.summary button{width:100%;margin-top:10px}
   .monitor,aside{border-radius:14px}
   .screen.portrait{aspect-ratio:4/5}
-  #notice{padding:46px 16px 14px;font-size:13px}
+  #notice{padding:14px 16px;font-size:13px}
   #devices{padding:10px 10px 0}
   #flip,#stop{padding:6px 8px}
   dialog form button{width:100%}

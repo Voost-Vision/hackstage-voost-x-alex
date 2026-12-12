@@ -17,7 +17,7 @@
   <main class="wrap">
     <div class="intro">
       <div><h1>Monitorizare gesturi</h1>
-        <p>Un X poate indica o cerere de ajutor. Verifică fiecare semnal.</p>
+        <p>Ridică ambele brațe cât mai sus. Încrucișează antebrațele în X <strong>deasupra capului</strong> timp de cel puțin 1,2 s.</p>
       </div>
       <nav aria-label="Sursa imaginilor">
         <button id="demo" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Demo</button>
@@ -28,10 +28,10 @@
     </div>
     <div class="layout">
       <section class="monitor" aria-label="Monitor">
+        <div class="overlay"><span id="source">SCENA NORD · SIMULARE</span><time id="clock">00:00</time></div>
         <div class="screen">
           <video id="video" playsinline muted></video>
           <canvas id="screen" width="960" height="540" aria-label="Imagini analizate"></canvas>
-          <div class="overlay"><span id="source">SCENA NORD · SIMULARE</span><time id="clock">00:00</time></div>
           <div id="notice" role="status" hidden></div>
         </div>
         <div id="devices" hidden>
@@ -56,7 +56,7 @@
         <div id="empty">
           <svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="39"/><circle cx="40" cy="40" r="27"/><path d="M30 33v-4h5m10 0h5v4m0 14v4h-5m-10 0h-5v-4M23 40h34" /></svg>
           <strong id="emptyTitle">Niciun semnal</strong>
-          <p>Cadrele cu un posibil gest X apar aici.</p>
+          <p>Un X deasupra capului poate indica o cerere de ajutor. Verifică fiecare semnal.</p>
         </div>
         <div class="summary">
           <div><span>Semnalări</span><strong id="total">0</strong><span>Închise</span><strong id="closed">0</strong></div>
@@ -65,7 +65,10 @@
       </aside>
     </div>
     <div class="notes">
-      <div><h3 id="mode">Simulare de un minut</h3><p id="hint"></p></div>
+      <div><h3 id="mode">Simulare de un minut</h3><p id="hint"></p>
+        <p>Intersecția trebuie să fie clar deasupra creștetului. Un X la piept sau în fața feței, un V, aplauzele și fluturările nu sunt semnale.</p>
+        <p>Cu umerii ascunși, verifică dacă brațele aparțin aceleiași persoane. O imagine incompletă poate ascunde un gest.</p>
+      </div>
       <div><h3>Confidențialitate</h3><p>Folosește doar imagini sintetice sau voluntari cu acord. Cadrele semnalate rămân în memorie până la închidere, resetare sau schimbarea sursei. Exportul nu include imagini.</p></div>
     </div>
     <footer>VOOST VISION &nbsp; / &nbsp; HACKSTAGE 2026 <span>Prototip · Fără identificare sau intervenții automate</span></footer>

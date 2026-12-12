@@ -1,5 +1,5 @@
 import { drawScene } from './scene.js';
-import { Detector } from './detector.js';
+import { Detector, holdSeconds } from './detector.js';
 import { makeCameraModel } from './vision.js';
 
 const zone = 'Scena Nord';
@@ -47,10 +47,11 @@ const clock = ms => {
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
 };
 const labels = {demo: 'Simulare', camera: 'Cameră', video: 'Video local'};
+const holdLabel = String(holdSeconds).replace('.', ',') + ' s';
 const tips = {
-  demo: ['Simulare de un minut', 'Urmărește marcajele de pe umeri, coate și încheieturi. Un X menținut aproximativ 1,2 s apare în lista de verificare. Dansul și obstacolele pot ascunde gesturile.'],
-  camera: ['Cameră pe dispozitiv', 'Alege camera și pornește analiza. Ține ambii umeri, coatele și mâinile în cadru. Încrucișează antebrațele în X timp de cel puțin 1,2 s.'],
-  video: ['Fișier de pe dispozitiv', 'Apasă Pornește pentru a analiza filmarea la viteza normală. Cadrele întunecate, distanța și suprapunerile pot ascunde gesturi.'],
+  demo: ['Simulare de un minut', 'Punctele bleu de lângă ochi ajută la estimarea creștetului. Urmărește coatele verzi și încheieturile galbene. X-ul trebuie să rămână deasupra capului cel puțin ' + holdLabel + '.'],
+  camera: ['Încadrare pe laptop sau telefon', 'Lasă loc deasupra capului pentru ambele mâini. Ține capul, coatele și încheieturile în cadru. Dacă poți, arată și umerii. Menține X-ul sus cel puțin ' + holdLabel + '.'],
+  video: ['Fișier de pe dispozitiv', 'Apasă „Pornește” pentru redare la viteză normală. Verifică dacă se văd capul și ambele antebrațe în X deasupra lui cel puțin ' + holdLabel + '.'],
 };
 
 function monitor() {
@@ -138,7 +139,7 @@ function monitor() {
     ctx.shadowColor = '#111';
     ctx.shadowBlur = 4;
     ctx.beginPath();
-    for (const i of [2,3]) {
+    for (const i of [0,1]) {
       ctx.moveTo(...points[i]);
       ctx.lineTo(...points[i+2]);
     }
@@ -146,13 +147,13 @@ function monitor() {
     ctx.restore();
   }
 
-  function flag(frame, points) {
+  function flag(frame, {points, partial}) {
     const card = document.createElement('button');
     card.className = 'event';
     const snapshot = capture(canvas);
     mark(snapshot.getContext('2d'), points);
     const label = document.createElement('span');
-    label.textContent = 'Posibil gest X';
+    label.textContent = partial ? 'X sus · umeri ascunși' : 'Posibil X deasupra capului';
     const location = document.createElement('small'), action = document.createElement('em');
     location.textContent = zone + ' · ' + clock(frame);
     action.textContent = labels[mode] + ' · Verifică →';
@@ -162,7 +163,8 @@ function monitor() {
       reviewing = card;
       byId('frame').replaceChildren(capture(snapshot));
       byId('detail').textContent = labels[mode] + ' · ' + location.textContent +
-        ' · Verifică imaginea. Închiderea actualizează doar lista locală.';
+        (partial ? ' · Umeri parțial sau complet ascunși. Asocierea brațelor este incertă. ' : ' · ') +
+        'Verifică dacă antebrațele aceleiași persoane se intersectează clar deasupra creștetului. Închiderea actualizează doar lista locală.';
       review.returnValue = 'back';
       review.showModal();
     };
@@ -182,16 +184,19 @@ function monitor() {
   };
 
   function observe(result, frame, incomplete = false) {
-    for (const event of result.events) flag(frame, event.points);
+    for (const event of result.events) flag(frame, event);
     for (const {points} of result.active) mark(context, points);
     if (!result.visible) {
-      indicate('Vizibilitate insuficientă', 'Umerii, coatele sau mâinile nu se văd clar', true);
-    } else if (result.active.length) {
-      const held = Math.max(...result.active.map(item => item.held));
-      indicate(held >= 1.19 ? 'X menținut' : 'Gest X în observare',
-        incomplete ? 'Vizibilitate parțială' : 'Verificare manuală', incomplete);
+      indicate('Vizibilitate insuficientă', 'Verifică dacă se văd capul, coatele și ambele încheieturi', true);
+      return;
+    }
+    const warning = result.partial ? 'Umeri ascunși · asociere incertă'
+      : incomplete ? 'Unele persoane nu se văd clar' : '';
+    if (result.active.length) {
+      indicate(result.active.some(item => item.sustained) ? 'X menținut sus' : 'X sus în observare',
+        warning || 'Verificare manuală', Boolean(warning));
     } else {
-      indicate('Monitorizare', incomplete ? 'Vizibilitate parțială' : 'Brațe vizibile', incomplete);
+      indicate('Monitorizare', warning || 'Cap și brațe vizibile', Boolean(warning));
     }
   }
 

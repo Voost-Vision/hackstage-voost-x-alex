@@ -1,29 +1,45 @@
 import {features,score} from './geometry.js';
 import {writeFileSync} from 'node:fs';
-// Synthetic 2D landmark augmentation, not a retraining of the pose extractor.
+
+// Original synthetic 2D landmark augmentation. The MediaPipe pose extractor
+// is unchanged. Labels come from the generated gesture, independently of
+// the geometric gate and the demonstration timeline.
 function dataset(seed,n) {
-  const rand=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
-  const between=(a,b)=>a+(b-a)*rand();
-  const data=[];
-  for(let i=0;i<n;i++){
-    const mode=i%8,positive=mode<=2;
-    const elevation=between(-.86,.80),e=between(.27,.75),w=between(.16,.68);
-    const reach=between(.55,1.12),asym=between(-.11,.11);
-    const a=[-e,elevation],b=[e,elevation+asym];
-    let u=[w,elevation-reach],v=[-w,elevation-reach-asym];
-    if(mode===3) [u,v]=[v,u]; // V
-    if(mode===4){u[0]=-.03;v[0]=.03} // applause
-    if(mode===5){u[1]=elevation+.7;v[1]=elevation+.8} // crossed downward
-    if(mode===6){u[0]=1.25;v[0]=.38} // both hands to one side
-    if(mode===7){v[1]=elevation+.15} // only one raised arm
-    const noisy=[[-.5,0],[.5,0],a,b,u,v].map(([x,y])=>[x+between(-.06,.06),y+between(-.06,.06)]);
-    const f=features(noisy);
-    if(f)data.push([f.vector,Number(positive),f.candidate]);
+  const rand = () => ((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+  const between = (a,b) => a+(b-a)*rand();
+  const data = [];
+  for (let i=0;i<n;i++) {
+    const mode = i%12, positive = mode<4;
+    const elevation = between(-.17,.09), e = between(.2,.48), w = between(.14,.41);
+    const reach = between(.44,.77), asym = between(-.07,.07);
+    const a = [-e,elevation], b = [e,elevation+asym];
+    let u = [w,elevation-reach], v = [-w,elevation-reach-asym];
+    if (mode===4) [u,v] = [v,u];                         // V
+    if (mode===5) { u[0] = -.02; v[0] = .02; }           // applause
+    if (mode===6) { u[1] += 1; v[1] += 1; }             // crossed downward
+    if (mode===7) { u[0] = .88; v[0] = .25; }           // both hands to one side
+    if (mode===8) v[1] = elevation+.25;                  // wave
+    if (mode===9 || mode===10) {                         // face or chest
+      const shift = (mode===9 ? between(.04,.51) : between(.75,1.15))
+        - elevation + reach*e/(w+e);
+      for (const p of [a,b,u,v]) p[1] += shift;
+    }
+    if (mode===11) { a[0] -= .53; u[0] -= .53; }        // unrelated arm
+    const noisy = ([x,y]) => [x+between(-.04,.04), y+between(-.04,.04)];
+    const shoulderHeight = between(.63,.89);
+    const pose = {
+      crown: noisy([0,0]), span: between(.89,1.12),
+      shoulders: rand()<.28 ? [null,null] : [[-.5,shoulderHeight],[.5,shoulderHeight]].map(noisy),
+      arms: [a,b,u,v].map(noisy),
+    };
+    const f = features(pose);
+    if (f) data.push([f.vector,Number(positive),f.candidate]);
   }
   return data;
 }
+
 const training=dataset(5105,12000),validation=dataset(9548,2400),test=dataset(8197,4000);
-const weights=Array(9).fill(0);
+const weights=Array(training[0][0].length+1).fill(0);
 for(let epoch=0;epoch<30;epoch++){
   const lr=.04/(1+epoch*.2);
   for(const [x,y] of training){
