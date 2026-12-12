@@ -1,0 +1,135 @@
+* { box-sizing: border-box }
+:root {
+  color-scheme: dark;
+  --bg: #0b0e0e;
+  --panel: #131818;
+  --line: #28302e;
+  --muted: #a3afad;
+  --lime: #bdfa6a;
+  --amber: #ffd489;
+  --mono: 'SFMono-Regular', Consolas, monospace;
+  --gutter: clamp(1rem, 5vw, 1.5rem);
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: #f4f7f6;
+  font: 1rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  overflow-wrap: anywhere;
+}
+.wrap {
+  max-width: 32rem;
+  margin-inline: auto;
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+}
+header {
+  background: #101414;
+  padding-top: env(safe-area-inset-top);
+  border-bottom: 1px solid var(--line);
+}
+.bar, .brand, h1, button { display: flex; align-items: center; gap: .625rem }
+.bar, h1 { justify-content: space-between }
+.bar { padding-block: 1rem; flex-wrap: wrap }
+.brand { font-size: 1.3125rem; font-weight: 700; letter-spacing: -.045em }
+.brand svg, h1 svg { color: var(--lime) }
+.division {
+  color: var(--muted);
+  font: .75rem var(--mono);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+}
+svg { flex: none }
+main svg {
+  stroke: currentColor;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+main { padding-block: clamp(1.25rem, 4vh, 2.25rem) calc(1.5rem + env(safe-area-inset-bottom)) }
+h1, h2, p { margin: 0 }
+h1 { font-size: clamp(1.6rem, 7.2vw, 2rem); line-height: 1.2; letter-spacing: -.04em }
+#status { margin-top: .5rem; color: var(--muted) }
+#status[data-state="done"] { color: var(--lime) }
+#status[data-state="warning"], noscript { color: var(--amber) }
+
+button {
+  width: 100%;
+  min-height: 3rem;
+  padding: .75rem;
+  justify-content: center;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #d4dfd9;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: .65rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:focus-visible { outline: 3px solid var(--lime); outline-offset: 3px }
+#copy {
+  margin-top: 1.375rem;
+  min-height: 3.875rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+  background: var(--lime);
+  color: #152008;
+}
+#copy:active { background: #a2dc50 }
+#reveal { margin-top: .375rem; font-size: .9375rem; text-decoration: underline; text-underline-offset: .2em }
+#reveal[aria-expanded="true"] { color: var(--lime) }
+#manual { margin-block: .625rem 1.25rem }
+label { font-weight: 600 }
+textarea {
+  display: block;
+  width: 100%;
+  padding: .75rem;
+  margin-block: .5rem;
+  border: 1px solid #71807b;
+  border-radius: .625rem;
+  color: inherit;
+  background: var(--panel);
+  font: 1rem/1.4 var(--mono);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  resize: vertical;
+}
+#hint, aside { color: var(--muted); font-size: .9375rem }
+
+ol {
+  padding: 0 var(--gutter);
+  margin: 1.25rem 0 0;
+  border: 1px solid var(--line);
+  border-radius: 1.125rem;
+  background: var(--panel);
+}
+li { padding: 1.125rem 0 1.125rem 1.75rem; position: relative; list-style: none }
+li::before {
+  position: absolute;
+  left: 0;
+  content: counter(list-item, decimal-leading-zero);
+  color: var(--lime);
+  font: 600 .875rem/1.625rem var(--mono);
+}
+li + li { border-top: 1px solid var(--line) }
+h2 { font-size: 1.125rem; line-height: 1.625rem; letter-spacing: -.02em }
+li p { margin-top: .375rem; color: #c1cdc4 }
+.route { margin-block: .5rem; color: #f4f7f6; font-weight: 600; text-wrap: balance }
+.route strong { color: var(--lime) }
+aside { display: flex; gap: .625rem; margin-top: 1.375rem }
+aside svg { margin-top: .1rem; color: var(--amber) }
+aside strong { color: #e4e9e9 }
+aside p + p { margin-top: .375rem }
+
+@media (max-width: 22rem) {
+  h1 svg { display: none }
+  #reveal { padding-inline: .25rem }
+  .route { font-size: .9375rem }
+}
+@media (hover: hover) {
+  #copy:hover { background: #d6ff9d }
+  #reveal:hover { background: var(--panel) }
+}

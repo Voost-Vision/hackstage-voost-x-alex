@@ -43,19 +43,31 @@ async function media(port,path,method,limit,body) {
   } finally { response.destroy(); }
 }
 
-async function status(path) {
+function isReady(item) {
+  return (item?.online ?? item?.available ?? item?.ready)===true && item.available!==false;
+}
+
+function videoCodec(item) {
+  const tracks = Array.isArray(item.tracks2) ? item.tracks2.map(row => row?.codec) : item.tracks;
+  return (Array.isArray(tracks) && tracks.find(name => video.has(name))) || null;
+}
+
+async function status(path,playback) {
+  let items = [];
   try {
     const response = await media(19997,'/v3/paths/list','GET',512*1024);
     if (response.status===200) {
-      const item = JSON.parse(response.body).items.find(row => row?.name===path);
-      if ((item?.online ?? item?.available ?? item?.ready)===true && item.available!==false) {
-        const tracks = Array.isArray(item.tracks2) ? item.tracks2.map(row => row?.codec) : item.tracks;
-        const codec = Array.isArray(tracks) && tracks.find(name => video.has(name));
-        return {ready:true,codec:codec || null};
-      }
+      const list = JSON.parse(response.body).items;
+      if (Array.isArray(list)) items = list;
     }
   } catch { /* The operator still needs the publishing address when MediaMTX is offline. */ }
-  return {ready:false,codec:null};
+  const source = items.find(row => row?.name===path);
+  const sourceReady = isReady(source);
+  const compat = playback!==path;
+  const stream = compat ? items.find(row => row?.name===playback) : source;
+  const ready = sourceReady && (!compat || isReady(stream));
+  const state = {ready,codec:ready ? videoCodec(stream) : null};
+  return compat ? {...state,compat,sourceReady} : state;
 }
 
 function qrCode(address) {
@@ -122,21 +134,28 @@ function createWhep(endpoint) {
   };
 }
 
+// Match the original string, before URL parsing can discard or normalize extra input.
+const phonePage = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net:8843\/drone-copy\.html$/;
+
 export function createDrone(env) {
   const {VOOST_X_DRONE_IP:ip,VOOST_X_DRONE_PATH:path} = env;
   if (!isIPv4(ip) || !/^live\/[a-f0-9]{32}$/.test(path)) return null;
   const [first,second] = ip.split('.').map(Number);
   if (ip!==loopback && !(first===100 && second>=64 && second<=127)) return null;
   const address = 'rtmp://'+ip+':19350/'+path;
-  const negotiate = createWhep('/'+path+'/whep');
+  const phone = env.VOOST_X_DRONE_PHONE_URL;
+  const phoneCopy = ip!==loopback && typeof phone==='string' && phonePage.test(phone);
+  const playback = env.VOOST_X_DRONE_COMPAT==='1' ? 'normalized' : path;
+  const negotiate = createWhep('/'+playback+'/whep');
   let qr;
   async function handle(req,res) {
     if (req.method==='GET' && req.url==='/api/drone/status') {
-      const state = await status(path);
+      const state = await status(path,playback);
+      if (phoneCopy) state.phoneCopy = true;
       return send(res,200,{'Content-Type':'application/json'},JSON.stringify({...state,address,localTest:ip===loopback}));
     }
     if (req.method==='GET' && req.url==='/api/drone/qr.png') {
-      qr ??= qrCode(address);
+      qr ??= qrCode(phoneCopy ? phone+'#'+address : address);
       const png = await qr;
       return png ? send(res,200,{'Content-Type':'image/png'},png) : send(res,503);
     }

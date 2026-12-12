@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>Voost X · Transmisie din dronă</title>
+  <script src="drone-copy.js"></script>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="drone-copy.css">
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <div class="brand">
+        <svg viewBox="0 0 42 42" width="28" height="28" aria-hidden="true">
+          <path stroke="currentColor" stroke-width="10" stroke-linecap="round" d="M7 7L35 35M35 7L7 35"/>
+          <path stroke="#101414" stroke-width="3" d="M16 9L34 27"/>
+        </svg>
+        Voost X
+      </div>
+      <span class="division">Operator</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>
+      Transmisie din dronă
+      <svg viewBox="0 0 52 42" width="48" height="39" aria-hidden="true">
+        <circle cx="10" cy="9" r="7"/><circle cx="42" cy="9" r="7"/>
+        <circle cx="10" cy="33" r="7"/><circle cx="42" cy="33" r="7"/>
+        <path d="M10 9l10 8m12 0 10-8M10 33l10-8m12 0 10 8"/>
+        <rect x="20" y="13" width="12" height="16" rx="4"/>
+        <circle cx="26" cy="20" r="2.5"/>
+      </svg>
+    </h1>
+    <p id="status" role="status" aria-atomic="true"></p>
+    <noscript>Închide pagina, activează JavaScript și scanează din nou codul QR de pe laptop.</noscript>
+
+    <div id="actions" hidden>
+      <button id="copy" type="button" aria-describedby="privacy">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <rect x="8" y="8" width="13" height="13" rx="2"/>
+          <path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/>
+        </svg>
+        Copiază adresa RTMP
+      </button>
+      <button id="reveal" type="button" aria-expanded="false" aria-controls="manual">Arată adresa pentru copiere manuală</button>
+      <div id="manual" hidden>
+        <label for="address">Adresa RTMP cu cheia privată</label>
+        <textarea id="address" rows="4" readonly autocomplete="off" spellcheck="false"
+          autocapitalize="off" translate="no" dir="ltr" aria-describedby="hint"></textarea>
+        <p id="hint">Ține apăsat pe textul selectat și alege „Copiază”.</p>
+      </div>
+
+      <ol role="list" aria-label="Pornirea transmisiei și a analizei">
+        <li>
+          <h2>În DJI Fly</h2>
+          <p class="route"><span lang="en">GO FLY</span> › <span aria-label="Mai multe" role="img">…</span> › Transmisie › <span lang="en">Live Streaming Platforms</span> › <strong>RTMP</strong></p>
+          <p>Lipește adresa și pornește transmisia din DJI Fly.</p>
+        </li>
+        <li>
+          <h2>Pe laptop</h2>
+          <p>Începe analiza în Voost X.</p>
+        </li>
+      </ol>
+    </div>
+
+    <aside aria-label="Confidențialitate">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+        <rect x="4" y="10" width="16" height="11" rx="2"/>
+        <path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/>
+      </svg>
+      <div>
+        <p id="privacy"><strong>Cheia este privată.</strong> Nu distribui adresa.</p>
+        <p>Dacă repornești receptorul, scanează din nou codul QR de pe laptop.</p>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

@@ -12,6 +12,7 @@ const files=new Set(['index.html','app.js','style.css','scene.js','detector.js',
   'zoom.js','clarity.js','detail.js','detail-model.js','detail-worker.js','detail-weights.js','archive.js']);
 files.add('skeleton.js');
 const port=Number(process.env.PORT||8796);
+if (port===8796) files.add('drone-copy.html').add('drone-copy.css').add('drone-copy.js');
 const isolated = Boolean(process.env.VOOST_X_TESTS_DIR);
 const drone = process.env.PORT==='8797' && process.env.VOOST_X_DRONE==='1'
   ? (await import('./drone-api.js')).createDrone(process.env) : null;
