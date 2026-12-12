@@ -671,6 +671,48 @@ export class Detector {
     return next;
   }
   step(frame,time) { return this.observe(markerPoses(frame),time); }
+  // Opt in per detector. A paused overlay is never a new observation.
+  sticky=false;
+
+  #nearX(f,anchor) {
+    if (f.candidate || stillCrossed(f)) return true;
+    // A verified fist crossing can be very close to the wrists. Losing
+    // its tips may pause it only while both measured segments still cross.
+    const [inside,angle,spread,rise,,,clearance]=f.vector;
+    return anchor.fist && inside>epsilon && spread>0 && angle>.58 && rise>.18 && clearance>=-.25;
+  }
+
+  // An absent body can wait while its neighbours continue. A new body,
+  // conflicting chains or a rejected torso cannot stand in for that loss.
+  #canWait(anchor,estimates,people) {
+    if (!anchor.shoulders?.every(Boolean)) return false;
+    const compatible=(joints,prior)=>!joints || joints.every((p,i)=>!p || distance(p,prior[i])<=.16*anchor.s);
+    let local,unassigned=false;
+    for (const p of estimates) {
+      const person=people.find(q=>q.points===p.arms);
+      if (person?.track) continue;
+      const shoulders=p.shoulderClaims ?? p.shoulders, arms=p.claims ?? p.arms;
+      if (!shoulders?.some(Boolean) && !arms?.some(Boolean)) continue;
+      unassigned=true;
+      if (person || !compatible(shoulders,anchor.shoulders) || !compatible(arms,anchor.points)) continue;
+      if (local) return false;
+      local=p;
+    }
+    if (!local && unassigned) return false;
+    const last={arms:anchor.points,shoulders:anchor.shoulders,crown:[anchor.x,anchor.y]};
+    if (estimates.some(q=>q!==local && conflicts(last,q))) return false;
+    if (!local) return true;
+    // Missing joints cannot hide a reversed torso or two wrists coming
+    // apart. The old joints are used for vetoes only, never for credit.
+    const arms=local.claims ?? local.arms, shoulders=local.shoulderClaims ?? local.shoulders;
+    if (!connectedBody({shoulders,hips:local.hips,arms:anchor.points.map((p,i)=>arms?.[i] ?? p)})) return false;
+    const f=features(local);
+    if (f) return this.#nearX(f,anchor);
+    if (!arms?.[2] || !arms[3]) return true;
+    const [a,b]=shoulders?.every(Boolean) ? shoulders : anchor.shoulders;
+    return dot(sub(arms[2],arms[3]),sub(b,a))>0 && (anchor.fist || distance(arms[2],arms[3])>.12*anchor.s);
+  }
+
   observe(poses,time) {
     const previous=this.last, dt=time-previous;
     // Replaying the same frame can redraw the overlay but cannot advance a hold.
@@ -688,7 +730,12 @@ export class Detector {
     this.interval = validInterval ? dt : 0;
     this.last=time;
     this.tracks = this.tracks.filter(o => time-o.seen <= (o.latched ? 1.5 : maxGap)+epsilon);
-    for (const o of this.tracks) if (time-o.seen>maxGap+epsilon) { o.rest=null; o.count=0; }
+    for (const o of this.tracks) {
+      if (time-o.seen>maxGap+epsilon) { o.rest=null; o.count=0; }
+      // Weak frames may refresh association and duplicate suppression,
+      // but never move the deadline for the last verified observation.
+      if (this.sticky && o.count && (!o.lastX || time-o.lastX.seen>maxGap+epsilon)) o.count=0;
+    }
     const estimates=frameEstimates.get(poses) ?? poses;
     // At a narrow crossing both wrists can be equally near a fist. Only
     // a verified pose in this exact frame has checked each axis against
@@ -697,7 +744,9 @@ export class Detector {
     const accepted=independentPoses(poses,p=>vectors?.has(p));
     const rejected=estimates.filter(p=>!accepted.includes(p));
     for (const track of this.tracks) {
-      if (track.count && !track.latched && rejected.some(p=>interruptsHold(p,estimates,track,disputed))) {
+      const anchor=this.sticky ? track.lastX : track;
+      if (track.count && (this.sticky || !track.latched) &&
+          rejected.some(p=>interruptsHold(p,estimates,anchor,disputed))) {
         track.count=0;
         track.motion=null;
       }
@@ -705,11 +754,17 @@ export class Detector {
     const people = accepted.map(p=>{
       const person=describe(p), vector=vectors?.get(p);
       if (person.f && vector) Object.assign(person.f,{candidate:true,vector});
+      if (this.sticky && vector) person.fist=true;
       return person;
     }).filter(({f}) => f && f.s>=46);
     const events=[], active=[];
     const solo = continuous && estimates.length===1 && !estimates[0].multiple && this.tracks.length===1;
     const matched = associate(people,this.tracks,previous,dt,solo);
+    if (this.sticky) for (const track of this.tracks) {
+      if (!track.count || matched.some(p=>p.track===track)) continue;
+      if (disputed || !this.#canWait(track.lastX,estimates,people)) track.count=0;
+      track.motion=null;
+    }
     // A finger veto still excludes the entire observation. Only an
     // unmatched, already signalled body can use the two complete chains.
     // Test ownership against ALL estimates, including partial neighbours.
@@ -721,7 +776,7 @@ export class Detector {
         if (!track?.latched || track.seen!==previous || matched.some(p=>p.track===track) ||
             !sameBody(person,track)) continue;
         rememberPose(track,person,time,solo);
-        track.count=0;
+        if (!this.sticky) track.count=0;
         track.rest=null;
       }
     }
@@ -731,15 +786,24 @@ export class Detector {
       if (!track) { track={count:0,rest:null,latched:false}; this.tracks.push(track); }
       const observed = continuous && track.seen===previous ? dt : 0;
       const retained=track.latched && observed>0 && stillCrossed(f) && sameBody(person,track);
+      const yes = qualifies(f,points);
+      const lastX=this.sticky && track.count && track.lastX;
+      // The first valid frame after a pause counts once, with zero elapsed time.
+      const credited=lastX && lastX.seen!==previous ? 0 : observed;
+      // Consecutive verified Xs already passed association. Only a pause
+      // needs the six joints to agree with the last verified body.
+      if (lastX && (!yes || !credited) && (!sameBody(person,lastX) ||
+          Math.hypot(lastX.x-f.x,lastX.y-f.y)>.16*f.s+epsilon)) track.count=0;
       // Require the same strict match after a skipped sample or a missing pose.
-      if (track.count && observed===0 && !track.latched &&
-          (Math.hypot(track.x-f.x,track.y-f.y)>.08*f.s ||
-           Math.abs(Math.log(track.s/f.s))>.12 ||
-           points.some((p,i)=>distance(p,track.points[i])>.16*f.s))) track.count=0;
+      const anchor=lastX || track;
+      if (track.count && credited===0 && (this.sticky || !track.latched) &&
+          (Math.hypot(anchor.x-f.x,anchor.y-f.y)>.08*f.s ||
+           Math.abs(Math.log(anchor.s/f.s))>.12 ||
+           points.some((p,i)=>distance(p,anchor.points[i])>.16*f.s))) track.count=0;
       rememberPose(track,person,time,solo && observed>0 &&
         (retained || (track.count && f.candidate && !f.partial)));
-      const yes = qualifies(f,points);
       if (!yes) {
+        if (lastX && track.count && this.#nearX(f,lastX)) continue;
         track.count=0;
         // A low score breaks confirmation, but a complete, still crossed
         // pose also breaks any release in progress for this same track.
@@ -753,17 +817,22 @@ export class Detector {
       }
       track.rest=null;
       if (!track.count) { track.held=0; track.partial=false; track.inferredHead=false; }
-      else track.held+=observed;
+      else track.held+=credited;
       track.partial ||= f.partial;
       track.inferredHead ||= f.inferredHead;
       track.count++;
       const held = track.held;
       const sustained = held+1e-9>=holdSeconds && track.count>=6;
       const observation = {points,held,sustained,partial:f.partial,inferredHead:f.inferredHead,level:f.level};
+      if (this.sticky) track.lastX={x:f.x,y:f.y,s:f.s,points,shoulders:person.shoulders,
+        seen:time,fist:person.fist,observation};
       active.push(observation);
       if (!track.latched && sustained) {
         events.push({time,...observation,partial:track.partial,inferredHead:track.inferredHead}); track.latched=true;
       }
+    }
+    if (this.sticky) for (const track of this.tracks) {
+      if (track.count && track.held>0 && track.lastX.seen!==time) active.push({...track.lastX.observation,paused:true});
     }
     this.lastFrame = {active,visible:matched.length,partial:matched.some(({f}) => f.partial)};
     return {event:events.length>0,events,...this.lastFrame};

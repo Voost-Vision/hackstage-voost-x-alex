@@ -1,3 +1,5 @@
+import {poseFrame} from './hands.js';
+
 // MediaPipe Pose indices, always within one detection from this frame.
 const BODY = {
   joints: [11, 12, 23, 24, 25, 26, 27, 28],
@@ -34,16 +36,10 @@ function stroke(ctx, color, width, rim) {
 }
 
 // A nose and a reliable bilateral pair are required. No face landmarks are painted.
-function head(ctx, pose, w, h, unit) {
-  const nose = pose[0];
-  if (quality(nose) !== STRONG) return false;
-  const ears = quality(pose[7]) === STRONG && quality(pose[8]) === STRONG;
-  const a = pose[ears ? 7 : 2], b = pose[ears ? 8 : 5];
-  if (quality(a) !== STRONG || quality(b) !== STRONG) return false;
-  const x = (a.x + b.x) * w / 2, y = (a.y + b.y) * h / 2;
-  const r = Math.hypot((a.x - b.x) * w, (a.y - b.y) * h) * (ears ? .62 : 1.4);
-  if (r < 5 * unit || r > Math.min(x, y, w - x, h - y) ||
-      Math.hypot(nose.x * w - x, nose.y * h - y) > .85 * r) return false;
+function head(ctx, pose, face, w, h, unit) {
+  if (!face) return false;
+  const {x,y,r}=face;
+  if (r < 5 * unit || r > Math.min(x, y, w - x, h - y)) return false;
 
   ctx.beginPath();
   ctx.arc(x, y, r, 0, TAU);
@@ -169,6 +165,7 @@ export class SkeletonOverlay {
       this.#dots[0] = .2 * unit;
       this.#dots[1] = 4.5 * unit;
       const count = Math.min(landmarks.length, 4);
+      const {heads,arms}=poseFrame(landmarks.slice(0,count),monitor);
       for (let i = 0; i < count; ++i) {
         const pose = landmarks[i];
         if (!Array.isArray(pose)) continue;
@@ -178,7 +175,13 @@ export class SkeletonOverlay {
           levels[j] = quality(pose[j]);
           visible |= levels[j];
         }
-        const hasHead = head(ctx, pose, w, h, unit);
+        for (const side of [0,1]) {
+          const arm=arms[2*i+side];
+          if (arm.hideShoulder) levels[11+side]=0;
+          if (arm.hideElbow) levels[13+side]=0;
+          if (arm.hideWrist) levels[15+side]=0;
+        }
+        const hasHead = head(ctx, pose, heads[i], w, h, unit);
         if (hasHead) painted = true;
         if (!visible) continue;
         painted = true;

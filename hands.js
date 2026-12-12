@@ -4,10 +4,13 @@ const credible = p => inside(p) && p.visibility >= .72 && (p.presence ?? 1) >= .
 
 // Keep a single visible arm even when the head or the other arm is cropped.
 // Never look up a hand by proximity or join joints from different poses.
-export function armChains(poses, {width, height}) {
+export function armChains(poses, monitor, frame=poseFrame(poses,monitor)) {
+  const {width,height}=monitor;
   const distance = (a,b) => Math.hypot((a.x-b.x)*width, (a.y-b.y)*height);
   const arms = [];
-  for (const pose of poses) for (const side of [0,1]) {
+  for (const {body,side,hideWrist,hideElbow,hideShoulder} of frame.arms) {
+    if (hideWrist || hideElbow || hideShoulder) continue;
+    const pose=poses[body];
     const chain = [11,13,15].map(i => pose[i+side]);
     if (!chain.every(credible)) continue;
     const [shoulder, elbow, wrist] = chain, other = pose[12-side];
@@ -39,9 +42,36 @@ export function handViews({landmarks, gestures}) {
 
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
 
+// Keep face and arm measurements in the same monitor pixels, including
+// when the head contour would be cropped at the edge of the image.
+function faceRegion(pose,joint) {
+  const nose=joint(pose?.[0]);
+  if (!nose?.strong) return;
+  for (const [left,right,scale] of [[7,8,.62],[2,5,1.4]]) {
+    const a=joint(pose[left]), b=joint(pose[right]);
+    if (!a?.strong || !b?.strong) continue;
+    const face={x:(a.x+b.x)/2, y:(a.y+b.y)/2, r:distance(a,b)*scale};
+    if (face.r>0 && distance(nose,face)<=.85*face.r) return face;
+  }
+}
+
+const onFace=(p,face)=>p && distance(p,face)<=face.r;
+
+// Only endpoints on a face need extra evidence. Crossing the contour is
+// normal for an X, and a cropped shoulder need not hide a clear forearm.
+function clearForearm({shoulder,span,elbow,wrist},face) {
+  if (!elbow?.strong || !wrist?.strong || onFace(elbow,face)) return false;
+  const lower=distance(elbow,wrist);
+  if (lower<face.r) return false;
+  if (!shoulder?.strong) return true;
+  const upper=distance(shoulder,elbow);
+  if (onFace(shoulder,face) || Math.min(upper,lower)<.2*Math.max(upper,lower)) return false;
+  return span===null || (span>=1.4*face.r && lower>=.25*span && Math.max(upper,lower)<=1.5*span);
+}
+
 // Snapshot the measured joints in pixels. Even an incomplete second pose
 // can dispute a wrist, and Pose may reuse its landmarks before the reply.
-function poseFrame(poses, {width,height}) {
+export function poseFrame(poses, {width,height}) {
   const pixel = p => ({x:p.x*width,y:p.y*height});
   function joint(p) {
     const presence = p?.presence ?? 1;
@@ -49,15 +79,23 @@ function poseFrame(poses, {width,height}) {
         p.visibility>1 || presence>1 || Math.min(p.visibility,presence)<.35) return null;
     return {...pixel(p),strong:credible(p)};
   }
+  const heads=poses.map(pose=>faceRegion(pose,joint));
+  const faces=heads.filter(Boolean);
   const arms = [];
   for (const [body,pose] of poses.entries()) for (const side of [0,1]) {
     const [shoulder,other,elbow,wrist] = [11+side,12-side,13+side,15+side].map(i=>joint(pose?.[i]));
     const span=shoulder?.strong && other?.strong ? distance(shoulder,other) : null;
-    arms.push({body,side,shoulder,span,elbow,wrist});
+    const arm={body,side,shoulder,span,elbow,wrist};
+    arm.hideWrist=faces.some(face=>onFace(wrist,face) && !clearForearm(arm,face));
+    // Suppress a collapsed fragment, never clip a neighbour's passing arm.
+    arm.hideElbow=faces.some(face=>onFace(elbow,face) && (!wrist || onFace(wrist,face)));
+    arm.hideShoulder=faces.some(face=>onFace(shoulder,face) &&
+      (!other || onFace(other,face)) && (!elbow || onFace(elbow,face)));
+    arms.push(arm);
   }
-  const markerOnly=poses.length===1 && !Array.isArray(poses[0]) &&
+  const markerOnly=!faces.length && poses.length===1 && !Array.isArray(poses[0]) &&
     arms.some(a=>a.shoulder?.strong && a.elbow?.strong && a.wrist?.strong);
-  return {arms,pixel,markerOnly};
+  return {arms,pixel,markerOnly,heads,faces};
 }
 
 // A fist can hide every fingertip. Measure the palm from the wrist to
@@ -101,11 +139,14 @@ function supports({side,shoulder,span,elbow,wrist}, {root,dx,dy,length}, handedn
   return (wrist.x-elbow.x)*dx+(wrist.y-elbow.y)*dy >= -.1*length*forearm;
 }
 
-function owner(shape,arms,handedness) {
+function owner(shape,{arms,faces},handedness) {
   if (!shape) return;
   const candidates=arms.filter(arm=>supports(arm,shape,handedness));
   if (candidates.length!==1) return;
   const [arm]=candidates;
+  const knuckles={x:shape.root.x+shape.dx,y:shape.root.y+shape.dy};
+  if (arm.hideWrist || faces.some(face=>
+    (onFace(shape.root,face) || onFace(knuckles,face)) && !clearForearm(arm,face))) return;
   const margin=.1*(arm.span ?? distance(arm.elbow,arm.wrist));
   const error=distance(shape.root,arm.wrist);
   for (const other of arms) {
@@ -124,10 +165,9 @@ function liveHands(data, frame) {
   // metadata. Pose supplies landmark arrays (including an empty result),
   // and the live worker always returns handedness, even for one hand.
   if (!frame || (frame.markerOnly && !('handedness' in data))) return hands;
-  const {arms,pixel} = frame;
   const owners=hands.map(({points})=>{
     const handedness=data.handedness?.[data.landmarks.indexOf(points)]?.[0];
-    return owner(palm(points,pixel),arms,handedness);
+    return owner(palm(points,frame.pixel),frame,handedness);
   });
   return hands.filter((_,i)=>owners[i] && owners[i]!==owners[1-i]);
 }
@@ -137,7 +177,8 @@ const ink = '#071819';
 
 // Both models return coordinates normalized to the same crop. Project only
 // at draw time, so analysis and monitor canvases need not share a resolution.
-export function upperArms(poses,{width,height}) {
+export function upperArms(poses,monitor,frame=poseFrame(poses,monitor)) {
+  const {width,height}=monitor;
   if (poses.length!==1) return [];
   const [p]=poses;
   if (!credible(p[11]) || !credible(p[12])) return [];
@@ -146,6 +187,7 @@ export function upperArms(poses,{width,height}) {
   if (span<46) return [];
   const out=[];
   for(const side of [0,1]) {
+    if (frame.arms[side].hideElbow || frame.arms[side].hideShoulder) continue;
     const shoulder=p[11+side], elbow=p[13+side];
     if (!credible(elbow) || credible(p[15+side])) continue;
     const reach=dist(shoulder,elbow);
@@ -318,12 +360,13 @@ export class HandOverlay {
     if (this.state !== 'live') return;
     // sample() and showPose() run synchronously. A busy worker skips
     // subsequent samples, so later poses must not replace the first one.
-    if (this.pending) this.pending.pose ??= poseFrame(landmarks,monitor);
+    const frame=poseFrame(landmarks,monitor);
+    if (this.pending) this.pending.pose ??= frame;
     if (!landmarks.length) this.hands = [];
     const canvas = this.ctx.canvas;
     if (canvas.width !== monitor.width) canvas.width = monitor.width;
     if (canvas.height !== monitor.height) canvas.height = monitor.height;
-    this.arms = bodyVisible ? [] : [...armChains(landmarks,monitor), ...upperArms(landmarks,monitor)];
+    this.arms = bodyVisible ? [] : [...armChains(landmarks,monitor,frame), ...upperArms(landmarks,monitor,frame)];
     this.paint();
   }
 

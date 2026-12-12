@@ -150,6 +150,13 @@ test('a missing arm keeps only the last observed progress, even with no visible 
   }
   assert.deepEqual(window.voostExport().events,[]);
   assert.equal(ui.suggestions.childElementCount,0);
+  // Let the real detector keep the measured hold for 400 ms. The next
+  // empty frame is 500 ms after the last X, outside its 450 ms window.
+  for (let i=0;i<2;i++) {
+    frame();
+    assert.match(ui.guidance.textContent,/0,7 s din 1,2 s/);
+    assert.match(ui.guidance.textContent,/așteaptă brațul/i);
+  }
   frame([],[{paused:true,held:0}]);
   assert.equal(ui.guideBar.dataset.active,'false');
   assert.equal(ui.state.textContent,'Vizibilitate insuficientă');
