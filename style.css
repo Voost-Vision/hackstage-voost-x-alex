@@ -48,6 +48,7 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 #possible{padding:14px;border-bottom:1px solid var(--line)}
 #possible p{font-size:13px;line-height:1.45;margin:6px 0 12px;color:#c3d0ca}
 #possible .event{width:100%;margin:6px 0}
+#suggestions .event:focus{outline:2px solid var(--amber);outline-offset:-3px}
 #handBar,#bodyBar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 18px;background:#101615;border-bottom:1px solid var(--line)}
 #handBar label,#bodyBar label{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;font-size:14px;font-weight:600;flex:none}
 #trackHands,#trackBody{accent-color:#62f5d6}
@@ -58,11 +59,14 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #handStatus{color:#b4eddf;font-size:13px;text-align:right}
 #video{position:absolute;inset:0;width:1px;height:1px;opacity:.01;pointer-events:none}
-.overlay{display:flex;justify-content:space-between;padding:0 6px;background:#0b0d17;color:white}
-#source{color:var(--lime)}
+.overlay{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;min-height:40px;gap:6px;padding:0 6px;background:#0b0d17;color:white}
+#source{color:var(--lime);overflow-wrap:anywhere}
 #source[data-source=demo]{color:var(--amber)}
 #source[data-source=video]{color:#a1dbff}
 .overlay span,.overlay time{background:#0b0d17db;padding:8px 11px;border-radius:6px;line-height:1}
+#reviewLink{background:var(--amber);color:#322106;border-color:transparent;min-height:34px;min-width:8em;padding:4px 9px;font:650 13px/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+#reviewLink:hover{background:#ffe5b6}
+#reviewLink:focus-visible{outline-offset:1px}
 #notice{position:absolute;inset:0;display:grid;place-items:center;padding:35px;text-align:center;background:#080b0cd9;color:#eaefec}
 #screen[role=button],#overview{cursor:crosshair;touch-action:manipulation}
 #screen:focus-visible,#overview:focus-visible,input[type=range]:focus-visible{outline:2px solid var(--lime);outline-offset:-2px}
@@ -176,6 +180,7 @@ form{margin-top:18px;gap:10px;justify-content:end;flex-wrap:wrap}
   .controls{gap:8px;padding:10px}
   #play{min-width:90px;padding:6px 11px}
   .overlay{font-size:10px}
+  .overlay span,.overlay time{padding:4px 5px}
   .signal{padding:11px 12px;font-size:13px;flex-wrap:wrap}
   #quality{font-size:12px}
   aside{padding:0 14px}.side-head{padding:12px 0}

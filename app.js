@@ -118,6 +118,13 @@ function monitor() {
   const episodes=new ReviewEpisodes(), recent=new RecentAnalysis();
   const guideBar = byId('guideBar'), rate = byId('cadence');
   const suggestions = byId('suggestions'), possible = byId('possible');
+  const reviewLink = byId('reviewLink');
+  reviewLink.onclick = () => {
+    const latest = suggestions.firstElementChild;
+    if (!latest) return;
+    latest.focus({preventScroll:true});
+    latest.scrollIntoView({block:'center', inline:'nearest'});
+  };
   const motionEnabled = byId('motionEnabled'), motionHost = byId('motionMap');
   let motionFocus, motionMap;
   motionEnabled.checked = true;
@@ -540,11 +547,16 @@ function monitor() {
   function counts() {
     const pending = items.childElementCount;
     const total = session.events.length;
-    byId('count').textContent = pending;
+    const hints = suggestions.childElementCount;
+    const count = byId('count');
+    if (count.textContent !== String(pending)) count.textContent = String(pending);
     byId('total').textContent = total;
     byId('closed').textContent = total - pending;
-    possible.hidden = !suggestions.childElementCount;
-    byId('empty').hidden = pending > 0 || !possible.hidden;
+    const label = hints === 1 ? 'Vezi 1 indiciu' : hints ? 'Vezi ' + hints + ' indicii' : '';
+    if (reviewLink.textContent !== label) reviewLink.textContent = label;
+    if (!hints && document.activeElement === reviewLink) canvas.focus({preventScroll:true});
+    reviewLink.hidden = possible.hidden = !hints;
+    byId('empty').hidden = pending > 0 || hints > 0;
     byId('emptyTitle').textContent = total ? 'Toate semnalele au fost închise' : 'Niciun semnal';
   }
 
@@ -594,6 +606,7 @@ function monitor() {
     const card=document.createElement('button'), title=document.createElement('span');
     const when=document.createElement('small'), action=document.createElement('em');
     card.className='event';
+    card.setAttribute('aria-describedby','reviewInfo');
     title.textContent=sleeve ? 'Posibil X · verifică mânecile'
       : hit.ambiguous ? 'Brațe suprapuse · asociere incertă' : 'Posibil X · verifică brațele';
     when.textContent=clock(frame)+' · '+hit.held.toFixed(1).replace('.',',')+' s';
@@ -611,7 +624,13 @@ function monitor() {
     };
     suggestions.prepend(card);
     counts();
-    return card;
+    // ReviewEpisodes removes this hint just before the signal is added.
+    // Wait for that card and move focus only if its predecessor had focus.
+    return {remove() {
+      const focused = document.activeElement === card;
+      card.remove();
+      if (focused) queueMicrotask(() => (suggestions.firstElementChild || items.firstElementChild)?.focus());
+    }};
   }
 
   function flag(frame, {points, partial, inferredHead, level, held}, sampledAt) {
@@ -658,7 +677,11 @@ function monitor() {
       if (reviewing.dataset.event!==undefined) run?.verdict(Number(reviewing.dataset.event),review.returnValue);
       reviewing.remove();
       counts();
-      (items.firstElementChild || suggestions.firstElementChild || (play.hidden ? stop : play)).focus();
+    }
+    // A signal may have replaced the hint even while its dialog was open.
+    if (reviewing && !reviewing.isConnected) {
+      const nextHint = reviewing.dataset.event === undefined && suggestions.firstElementChild;
+      (nextHint || items.firstElementChild || suggestions.firstElementChild || (play.hidden ? stop : play)).focus();
     }
     reviewing = null;
     byId('enhanceSignal').onclick = null;

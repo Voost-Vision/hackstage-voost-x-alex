@@ -46,7 +46,13 @@
           </select>
           <span id="poseStatus" role="status"></span>
         </div>
-        <div class="overlay"><span id="source">SCENA NORD · SIMULARE</span><time id="clock">00:00</time></div>
+        <div class="overlay">
+          <span id="source">SCENA NORD · SIMULARE</span>
+          <div role="status">
+            <button id="reviewLink" type="button" aria-controls="suggestions" aria-describedby="reviewInfo" title="Mergi la cel mai recent indiciu" hidden></button>
+          </div>
+          <time id="clock">00:00</time>
+        </div>
         <div class="screen">
           <video id="video" playsinline muted></video>
           <canvas id="screen" width="960" height="540" aria-label="Monitor de verificare"></canvas>
@@ -141,11 +147,11 @@
         </div>
       </section>
       <aside>
-        <div class="side-head"><h2>De verificat</h2><b id="count" aria-live="polite">0</b></div>
+        <div class="side-head"><h2>Semnalări de verificat</h2><b id="count" aria-live="polite">0</b></div>
         <div id="items"></div>
         <section id="possible" hidden aria-label="Revizuire suplimentară">
           <h3>De analizat separat</h3>
-          <p>Indiciu din mâini și brațe. Verifică dacă sunt ale aceleiași persoane. Nu se numără ca semnal automat.</p>
+          <p id="reviewInfo">Verifică separat dacă mâinile și brațele aparțin aceleiași persoane. Indiciile nu se numără ca semnalări automate.</p>
           <div id="suggestions"></div>
         </section>
         <div id="empty">
