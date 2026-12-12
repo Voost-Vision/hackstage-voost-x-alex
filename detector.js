@@ -220,7 +220,7 @@ function associate(people,tracks,previous,dt,solo) {
 }
 
 export class Detector {
-  constructor() { this.tracks=[]; this.last=-Infinity; this.interval=0; }
+  constructor() { this.tracks=[]; this.last=-Infinity; this.interval=0; this.priorInterval=0; }
   // A new crop cannot inherit any hold time. Only carry the suppression
   // of already displayed events at the same location in the source.
   reframed(before,after,width,height,target={width,height}) {
@@ -228,6 +228,7 @@ export class Detector {
     if (!before || !after || !width || !height) return next;
     next.last=this.last;
     next.interval=this.interval;
+    next.priorInterval=this.priorInterval;
     for (const t of this.tracks) {
       if (!t.latched) continue;
       const x=(before.x-after.x+t.x*before.w/width)*target.width/after.w;
@@ -241,11 +242,19 @@ export class Detector {
   step(frame,time) { return this.observe(markerPoses(frame),time); }
   observe(poses,time) {
     const previous=this.last, dt=time-previous;
-    if (dt<=0) this.tracks=[];
-    // Pause on a skipped sample as well as an explicitly empty frame.
-    // Allow slower cameras to settle into their own sampling interval.
-    const continuous = dt<=maxGap+epsilon && dt<=Math.max(.15,this.interval*1.5)+epsilon;
-    this.interval = dt>0 && dt<=maxGap+epsilon ? dt : 0;
+    // Replaying the same frame can redraw the overlay but cannot advance a hold.
+    if (dt===0 && this.lastFrame) return {event:false,events:[],...this.lastFrame};
+    if (dt<0) this.tracks=[];
+    // Tighten the 150 ms tolerance only after two fast intervals. Using
+    // the longer of the two avoids treating ordinary jitter as a gap.
+    let limit = Math.max(.15,this.interval*1.5);
+    if (this.priorInterval && this.interval) {
+      limit = Math.min(limit,1.5*Math.max(this.priorInterval,this.interval));
+    }
+    const validInterval = dt>0 && dt<=maxGap+epsilon;
+    const continuous = validInterval && dt<=limit+epsilon;
+    this.priorInterval = validInterval ? this.interval : 0;
+    this.interval = validInterval ? dt : 0;
     this.last=time;
     this.tracks = this.tracks.filter(o => time-o.seen <= (o.latched ? 1.5 : maxGap)+epsilon);
     for (const o of this.tracks) if (time-o.seen>maxGap+epsilon) { o.rest=null; o.count=0; }
@@ -259,9 +268,8 @@ export class Detector {
       let track = person.track;
       if (!track) { track={count:0,rest:null,latched:false}; this.tracks.push(track); }
       const observed = continuous && track.seen===previous ? dt : 0;
-      // Reacquiring an unconfirmed pose after an occlusion needs much
-      // stronger evidence than following it through consecutive frames.
-      if (track.count && track.seen!==previous && !track.latched &&
+      // Require the same strict match after a skipped sample or a missing pose.
+      if (track.count && observed===0 && !track.latched &&
           (Math.hypot(track.x-f.x,track.y-f.y)>.08*f.s ||
            Math.abs(Math.log(track.s/f.s))>.12 ||
            points.some((p,i)=>distance(p,track.points[i])>.16*f.s))) track.count=0;
@@ -290,6 +298,7 @@ export class Detector {
         events.push({time,...observation,partial:track.partial,inferredHead:track.inferredHead}); track.latched=true;
       }
     }
-    return {event:events.length>0,events,active,visible:matched.length,partial:matched.some(({f}) => f.partial)};
+    this.lastFrame = {active,visible:matched.length,partial:matched.some(({f}) => f.partial)};
+    return {event:events.length>0,events,...this.lastFrame};
   }
 }
