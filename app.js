@@ -24,8 +24,12 @@ export class Session {
     this.duration = this.elapsed();
     this.started = null;
   }
-  shown(frame) {
-    this.events.push({zone, frame_ms: Math.round(frame), shown_ms: this.elapsed()});
+  shown(frame, sampledAt) {
+    const frame_ms = Math.round(frame), elapsed = this.elapsed();
+    // Playback can advance before play() resolves. Keep the processing
+    // delay even when the media clock is ahead of the session clock.
+    const processing = sampledAt === undefined ? 0 : Math.max(0, elapsed - sampledAt);
+    this.events.push({zone, frame_ms, shown_ms: Math.max(elapsed, frame_ms + processing)});
   }
   finish(duration) {
     this.pause();
@@ -42,6 +46,24 @@ export class Session {
   }
 }
 
+export function cameraConstraints(id) {
+  const choice = ['user','environment'].includes(id)
+    ? {facingMode: {ideal: id}} : {deviceId: {exact: id}};
+  // Prefer a tall native mode. Leave the other axis to the camera.
+  return {audio: false, video: {...choice, resizeMode: {exact: 'none'}, height: {ideal: 2160}}};
+}
+
+export function drawVideoFrame(canvas, context, video) {
+  const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+  const width = Math.round(video.videoWidth * scale), height = Math.round(video.videoHeight * scale);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+    canvas.parentElement.classList.toggle('portrait', height > width);
+  }
+  context.drawImage(video, 0, 0, width, height);
+}
+
 const clock = ms => {
   const seconds = Math.floor(ms / 1000);
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
@@ -50,7 +72,7 @@ const labels = {demo: 'Simulare', camera: 'Cameră', video: 'Video local'};
 const holdLabel = String(holdSeconds).replace('.', ',') + ' s';
 const tips = {
   demo: ['Simulare de un minut', 'Punctele bleu de lângă ochi ajută la estimarea creștetului. Urmărește coatele verzi și încheieturile galbene. X-ul trebuie să rămână deasupra capului cel puțin ' + holdLabel + '.'],
-  camera: ['Încadrare pe laptop sau telefon', 'Lasă loc deasupra capului pentru ambele mâini. Ține capul, coatele și încheieturile în cadru. Dacă poți, arată și umerii. Menține X-ul sus cel puțin ' + holdLabel + '.'],
+  camera: ['Încadrare pe laptop sau telefon', 'Ridică brațele și verifică dacă se văd capul, coatele și ambele încheieturi. Dacă mâinile ies din cadru, fă un pas înapoi, înclină camera în sus sau ține telefonul vertical. Lasă loc deasupra mâinilor și menține X-ul cel puțin ' + holdLabel + '.'],
   video: ['Fișier de pe dispozitiv', 'Apasă „Pornește” pentru redare la viteză normală. Verifică dacă se văd capul și ambele antebrațe în X deasupra lui cel puțin ' + holdLabel + '.'],
 };
 
@@ -147,7 +169,7 @@ function monitor() {
     ctx.restore();
   }
 
-  function flag(frame, {points, partial}) {
+  function flag(frame, {points, partial}, sampledAt) {
     const card = document.createElement('button');
     card.className = 'event';
     const snapshot = capture(canvas);
@@ -169,7 +191,7 @@ function monitor() {
       review.showModal();
     };
     items.prepend(card);
-    session.shown(frame);
+    session.shown(frame, sampledAt);
     counts();
   }
 
@@ -183,8 +205,8 @@ function monitor() {
     byId('frame').replaceChildren();
   };
 
-  function observe(result, frame, incomplete = false) {
-    for (const event of result.events) flag(frame, event);
+  function observe(result, frame, sampledAt = frame, incomplete = false) {
+    for (const event of result.events) flag(frame, event, sampledAt);
     for (const {points} of result.active) mark(context, points);
     if (!result.visible) {
       indicate('Vizibilitate insuficientă', 'Verifică dacă se văd capul, coatele și ambele încheieturi', true);
@@ -218,17 +240,10 @@ function monitor() {
           lastMediaTime = video.currentTime;
           lastFresh = time;
           const frame = mode === 'video' ? Math.round(lastMediaTime * 1000) : time;
-          const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
-          const width = Math.round(video.videoWidth * scale), height = Math.round(video.videoHeight * scale);
-          if (canvas.width !== width || canvas.height !== height) {
-            canvas.width = width;
-            canvas.height = height;
-            canvas.parentElement.classList.toggle('portrait', height > width);
-          }
-          context.drawImage(video, 0, 0, width, height);
+          drawVideoFrame(canvas, context, video);
           const {poses, people} = model.run(canvas, frame / 1000);
           const result = detector.observe(poses, frame / 1000);
-          observe(result, frame, result.visible < people);
+          observe(result, frame, time, result.visible < people);
           updateTime(frame);
         } else if (time - lastFresh > 900) {
           indicate('Imagine întreruptă', 'Nu sunt disponibile cadre noi', true);
@@ -360,13 +375,8 @@ function monitor() {
           return;
         }
         notice('Se solicită acces la cameră…');
-        const id = device.value;
-        const choice = ['user','environment'].includes(id)
-          ? {facingMode: {ideal: id}} : {deviceId: {exact: id}};
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: false, video: {...choice, width: {ideal: 1280}, height: {ideal: 720}},
-          });
+          const stream = await navigator.mediaDevices.getUserMedia(cameraConstraints(device.value));
           if (token !== generation) {
             stream.getTracks().forEach(track => track.stop());
             return;

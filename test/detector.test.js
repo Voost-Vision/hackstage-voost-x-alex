@@ -30,14 +30,44 @@ test('a brief crossing is ignored and a held overhead X only signals again after
   assert.equal(sample(detector, [high], 79, 112).length, 1);
 });
 
-test('missing elbows interrupt the hold without duplicating an already signalled X', () => {
+test('a brief loss pauses the hold without duplicating an already signalled X', () => {
   const detector = new Detector();
   sample(detector, [high], 0, 8);
   assert.equal(detector.observe([], 0.9).visible, 0);
-  assert.equal(sample(detector, [high], 10, 21).length, 0);
-  assert.equal(sample(detector, [high], 22, 38).length, 1);
+  assert.equal(detector.observe([high], 1).active[0].held, .8);
+  assert.equal(sample(detector, [high], 11, 13).length, 0);
+  assert.deepEqual(sample(detector, [high], 14, 38).map(e => e.time), [1.4]);
   sample(detector, [], 39, 45);
   assert.equal(sample(detector, [high], 46, 70).length, 0);
+});
+
+test('10 Hz for five seconds with one missing frame per second counts only adjacent observations', () => {
+  for (const skip of [false,true]) {
+    const detector = new Detector(), events = [];
+    for (let i=0;i<=50;i++) {
+      if (i%10===5) {
+        if (!skip) assert.equal(detector.observe([],i/10).event,false);
+        continue;
+      }
+      const result = detector.observe([high],i/10);
+      events.push(...result.events);
+      const observed = (i-2*Math.floor((i+5)/10))/10;
+      assert.ok(Math.abs(result.active[0].held-observed)<1e-9, 'frame '+i);
+    }
+    assert.deepEqual(events.map(e => e.time),[1.4]);
+  }
+});
+
+test('the nearest head retains its own hold when another X starts 44 px away', () => {
+  const shift = ([x,y]) => [x+44,y];
+  const other = {crown:shift(high.crown),span:100,shoulders:high.shoulders.map(shift),arms:high.arms.map(shift)};
+  for (const poses of [[other,open],[open,other]]) {
+    const detector = new Detector();
+    assert.equal(sample(detector,[high],0,11).length,0);
+    assert.equal(sample(detector,poses,12,23).length,0);
+    const events = sample(detector,poses,24,46);
+    assert.deepEqual(events.map(e => [e.time,e.points]),[[2.4,other.arms]]);
+  }
 });
 
 test('a high X remains observable when the crowd covers the shoulders', () => {
@@ -59,11 +89,23 @@ test('an uncertain start is disclosed even if shoulders reappear by the time of 
   assert.equal(sample(detector,[high],32,55)[0].partial,false);
 });
 
-test('missing time cannot count towards a hold', () => {
+test('a long interruption resets the hold with or without empty frames', () => {
+  for (const emptyFrames of [true,false]) {
+    const detector = new Detector();
+    sample(detector,[high],0,9);
+    if (emptyFrames) sample(detector,[],10,24);
+    assert.equal(sample(detector,[high],25,36).length,0);
+    assert.deepEqual(sample(detector,[high],37,49).map(e => e.time),[3.7]);
+  }
+});
+
+test('a missing frame cannot complete a release and rearm the same gesture', () => {
   const detector = new Detector();
-  sample(detector,[high],0,9);
-  assert.equal(sample(detector,[high],25,36).length,0);
-  assert.equal(sample(detector,[high],37,49).length,1);
+  assert.equal(sample(detector,[high],0,14).length,1);
+  sample(detector,[open],15,19);
+  detector.observe([],2);
+  sample(detector,[open],21,24);
+  assert.equal(sample(detector,[high],25,45).length,0);
 });
 
 test('the crossing itself must clear the crown, even with both wrists above it', () => {
@@ -160,6 +202,24 @@ test('never join different people or count a shared arm twice', () => {
   assert.equal(sample(detector, [high,mirror], 0, 40).length, 2);
   assert.equal(sample(detector, [open,mirror], 41, 52).length, 0);
   assert.equal(sample(detector, [high,mirror], 53, 75).length, 1);
+});
+
+test('a shared forearm blocks both estimates even when the other wrist is missing', () => {
+  for (const hiddenWrist of [false,true]) {
+    const a=landmarks(), b=landmarks();
+    for (const i of [0,2,5,7,8,11,12,14,16]) b[i].x+=44/400;
+    if (hiddenWrist) b[16].visibility=.1;
+    const fromCamera = fromLandmarks([a,b],400,350);
+    const conflict = {...high,crown:[244,150],shoulders:[[194,230],[294,230]],
+      arms:[high.arms[0],[280,140],high.arms[2],hiddenWrist ? null : [220,85]]};
+    for (const poses of [fromCamera,[high,conflict],[conflict,high]]) {
+      const detector = new Detector();
+      assert.equal(detector.observe(poses,0).visible,0);
+      assert.equal(sample(detector,poses,1,25).length,0);
+      assert.equal(sample(detector,[high],26,37).length,0);
+      assert.deepEqual(sample(detector,[high],38,55).map(e => e.time),[3.8]);
+    }
+  }
 });
 
 function frameFor({head=true,shoulders=true,upper=true,forearms=true}={}) {

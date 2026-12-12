@@ -2,6 +2,7 @@ import {distance,features,score} from './geometry.js';
 import {weights,threshold} from './classifier.js';
 
 export const holdSeconds = 1.2;
+const maxGap = .45;
 const midpoint = (a,b) => [(a[0]+b[0])/2, (a[1]+b[1])/2];
 
 // Synthetic pixels only. Temple markers provide scale independently of the
@@ -47,11 +48,11 @@ export function markerPoses({width:w,height:h,data:p}) {
       return ends.length===1 ? {shoulder,elbow,wrist:ends[0]} : null;
     });
     const [l,r] = pair;
-    if (!l || !r || l.elbow===r.elbow || l.wrist===r.wrist) continue;
-    poses.push({crown:[x,y-.35*span],span,shoulders:[l.shoulder,r.shoulder],
-      arms:[l.elbow,r.elbow,l.wrist,r.wrist]});
+    if (!l && !r || l && r && (l.elbow===r.elbow || l.wrist===r.wrist)) continue;
+    poses.push({crown:[x,y-.35*span],span,shoulders:[l?.shoulder,r?.shoulder],
+      arms:[l?.elbow,r?.elbow,l?.wrist,r?.wrist]});
   }
-  return poses;
+  return independentPoses(poses);
 }
 
 // MediaPipe has no crown landmark. Estimate it from a bilateral face pair
@@ -87,54 +88,83 @@ export function fromLandmarks(landmarks,w,h) {
     const confidence = shoulders.includes(null) ? .75 : .62;
     const head = face(i => read(i,confidence));
     const arms = [13,14,15,16].map(i => read(i,confidence));
-    if (!head || head.crown[1]<=0 || arms.includes(null)) continue;
+    if (!head || head.crown[1]<=0) continue;
     poses.push({...head,shoulders,arms});
   }
-  return poses;
+  return independentPoses(poses);
 }
 
-// Two person estimates sharing a forearm cannot provide independent
-// evidence of who made the gesture. Exclude both until unambiguous.
+// Check each available forearm before discarding incomplete estimates.
+// A hidden second wrist does not make the first forearm independent.
 function sharesArm(a,b) {
   const tolerance = .13*Math.min(a.span,b.span);
   return [0,1].some(i => [0,1].some(j =>
+    b.arms?.[j] && b.arms[j+2] &&
     distance(a.arms[i],b.arms[j]) < tolerance && distance(a.arms[i+2],b.arms[j+2]) < tolerance));
 }
 
+function independentPoses(poses) {
+  return poses.filter((p,i) => p.arms?.length===4 && p.arms.every(Boolean) &&
+    !poses.some((q,j) => i!==j && sharesArm(p,q)));
+}
+
+// Resolve both directions against the same previous frame. A nearby new
+// gesture cannot take the history of a closer, visibly released gesture.
+function associate(people,tracks) {
+  const links = [];
+  for (const person of people) for (const track of tracks) {
+    const {x,y,s} = person.f;
+    const d = Math.hypot(track.x-x,track.y-y)/s;
+    if (d<.46 && Math.abs(Math.log(track.s/s))<.32) links.push({person,track,d});
+  }
+  links.sort((a,b) => a.d-b.d);
+  return people.filter(person => {
+    const [best,next] = links.filter(link => link.person===person);
+    if (!best) return true;
+    if (next && next.d-best.d<.14) return false;
+    const other = links.find(link => link.track===best.track && link.person!==person);
+    if (other && Math.abs(other.d-best.d)<.14) return false;
+    if (!other || best.d<other.d) person.track=best.track;
+    return true;
+  });
+}
+
 export class Detector {
-  constructor() { this.tracks=[]; this.last=-Infinity; }
+  constructor() { this.tracks=[]; this.last=-Infinity; this.interval=0; }
   step(frame,time) { return this.observe(markerPoses(frame),time); }
   observe(poses,time) {
-    if (time<=this.last) this.tracks=[];
+    const previous=this.last, dt=time-previous;
+    if (dt<=0) this.tracks=[];
+    // Pause on a skipped sample as well as an explicitly empty frame.
+    // Allow slower cameras to settle into their own sampling interval.
+    const continuous = dt<=maxGap && dt<=Math.max(.15,this.interval*1.5);
+    this.interval = dt>0 && dt<=maxGap ? dt : 0;
     this.last=time;
-    // Keep only the latch through short occlusions. Unseen time is never
-    // evidence of either a sustained gesture or a deliberate release.
-    this.tracks = this.tracks.filter(o => time-o.seen <= (o.latched ? 1.5 : .45));
-    for (const o of this.tracks) if (time-o.seen>.45) { o.start=o.rest=null; o.count=0; }
-    const known = poses.filter(p => p.arms?.length===4 && p.arms.every(Boolean));
-    const people = known.filter(p => !known.some(q => q!==p && sharesArm(p,q)))
+    this.tracks = this.tracks.filter(o => time-o.seen <= (o.latched ? 1.5 : maxGap));
+    for (const o of this.tracks) if (time-o.seen>maxGap) { o.rest=null; o.count=0; }
+    const people = independentPoses(poses)
       .map(p => ({points:p.arms,f:features(p)})).filter(({f}) => f && f.s>=46);
-    const events=[], active=[], used=new Set();
-    for (const {points,f} of people) {
-      const neighbors = this.tracks.filter(o => !used.has(o) && Math.abs(Math.log(o.s/f.s))<.32)
-        .map(o => [o, Math.hypot(o.x-f.x,o.y-f.y)/f.s]).filter(([,d]) => d<.46).sort((a,b) => a[1]-b[1]);
-      if (neighbors.length>1 && neighbors[1][1]-neighbors[0][1]<.14) continue;
-      let track = neighbors[0]?.[0];
-      if (!track) { track={start:null,count:0,latched:false}; this.tracks.push(track); }
-      used.add(track);
+    const events=[], active=[];
+    const matched = associate(people,this.tracks);
+    for (const person of matched) {
+      const {points,f} = person;
+      let track = person.track;
+      if (!track) { track={count:0,rest:null,latched:false}; this.tracks.push(track); }
+      const observed = continuous && track.seen===previous ? dt : 0;
       Object.assign(track,{seen:time,x:f.x,y:f.y,s:f.s});
       const yes = f.candidate && score(f.vector,weights)>=threshold;
       if (!yes) {
-        track.start=null; track.count=0;
-        track.rest??=time;
-        if (time-track.rest>=.85) track.latched=false;
+        track.count=0;
+        track.rest = track.rest===null ? 0 : track.rest+observed;
+        if (track.rest>=.85) track.latched=false;
         continue;
       }
       track.rest=null;
-      if (track.start===null) { track.start=time; track.partial=false; }
+      if (!track.count) { track.held=0; track.partial=false; }
+      else track.held+=observed;
       track.partial ||= f.partial;
       track.count++;
-      const held = time-track.start;
+      const held = track.held;
       const sustained = held+1e-9>=holdSeconds && track.count>=6;
       const observation = {points,held,sustained,partial:f.partial};
       active.push(observation);
@@ -142,7 +172,6 @@ export class Detector {
         events.push({time,...observation,partial:track.partial}); track.latched=true;
       }
     }
-    for (const o of this.tracks) if (!used.has(o)) { o.start=o.rest=null; o.count=0; }
-    return {event:events.length>0,events,active,visible:people.length,partial:people.some(({f}) => f.partial)};
+    return {event:events.length>0,events,active,visible:matched.length,partial:matched.some(({f}) => f.partial)};
   }
 }
