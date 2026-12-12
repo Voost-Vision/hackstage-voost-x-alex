@@ -6,6 +6,15 @@ O persoană fără telefon poate cere ajutor printr-un X făcut cu antebrațele.
 
 ## Demonstrație rapidă pentru jurați · X din imagine
 
+**[Deschide Voost X pe telefon sau laptop](https://voost-x-demo.voostvision.ro/)** · Funcționează direct în browser, fără instalare sau cont.
+
+1. Apasă **Pornește camera** și permite accesul. Așteaptă să apară imaginea și starea **Activ**. Poți alege și **Video local** pentru un clip cu acordul participanților.
+2. Lasă loc deasupra capului. Ridică antebrațele în X, ține gestul cel puțin **1,2 s** și urmărește lupa galbenă.
+3. Pe cardul de sub imagine, apasă **Vezi originalul →**. Compară cadrul larg cu fotografia mărită dintr-un moment ulterior, dacă a putut fi confirmată. Verifică dacă antebrațele aparțin aceleiași persoane.
+4. Apasă **Închide**, apoi **Oprește**. Pe site, imaginile sunt analizate pe dispozitiv. Arhivarea este dezactivată, iar fotografiile rămân temporar în memoria paginii.
+
+### Pornire opțională pe laptop, cu arhivare locală
+
 Pe laptop, cu **Node.js 22** (testat pe 22.23.2), deschide un terminal în directorul care conține `package.json`.
 
 ```sh
