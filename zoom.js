@@ -1,0 +1,102 @@
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+const fraction = n => Number.isFinite(n) ? clamp(n, 0, 1) : .5;
+
+// Coordinates stay in the decoded video, before the monitor's size limit.
+export function cropFor(width, height, zoom = 1, cx = .5, cy = .5) {
+  const factor = Number.isFinite(zoom) ? clamp(zoom, 1, 12) : 1;
+  const w = Math.max(1, Math.round(width / factor));
+  const h = Math.max(1, Math.round(height / factor));
+  const x = clamp(Math.round(fraction(cx) * width - w / 2), 0, width - w);
+  const y = clamp(Math.round(fraction(cy) * height - h / 2), 0, height - h);
+  return {x, y, w, h};
+}
+
+// Canvas elements use object-fit: contain. Ignore taps in either black bar.
+export function pointInImage({left, top, width, height}, image, clientX, clientY) {
+  const scale = Math.min(width / image.width, height / image.height);
+  if (!(scale > 0)) return null;
+  const x = .5 + (clientX - left - width / 2) / (image.width * scale);
+  const y = .5 + (clientY - top - height / 2) / (image.height * scale);
+  return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? {x, y} : null;
+}
+
+export class Framing {
+  constructor(onChange) {
+    this.onChange = onChange;
+    this.width = this.height = 0;
+    this.zoom = 1;
+    this.cx = this.cy = .5;
+  }
+  get crop() {
+    return cropFor(this.width, this.height, this.zoom, this.cx, this.cy);
+  }
+  resize(width, height) {
+    if (width === this.width && height === this.height) return;
+    this.width = width;
+    this.height = height;
+    this.zoom = 1;
+    this.cx = this.cy = .5;
+    this.onChange();
+  }
+  set(zoom, x = this.cx, y = this.cy) {
+    const factor = Number.isFinite(zoom) ? clamp(zoom, 1, 12) : 1;
+    const cx = factor === 1 ? .5 : fraction(x), cy = factor === 1 ? .5 : fraction(y);
+    if (factor === this.zoom && cx === this.cx && cy === this.cy) return;
+    Object.assign(this, {zoom: factor, cx, cy});
+    this.onChange();
+  }
+  focus({x, y}, overview = false) {
+    const crop = overview ? cropFor(this.width, this.height) : this.crop;
+    this.set(this.zoom === 1 ? 3 : this.zoom,
+      (crop.x + x * crop.w) / this.width, (crop.y + y * crop.h) / this.height);
+  }
+}
+
+export function drawVideoFrame(canvas, context, video, crop = cropFor(video.videoWidth, video.videoHeight)) {
+  const {videoWidth: w, videoHeight: h} = video;
+  const scale = Math.min(1, 960 / Math.max(w, h));
+  const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+    canvas.parentElement.classList.toggle('portrait', height > width);
+  }
+  if (crop.w === w && crop.h === h) context.drawImage(video, 0, 0, width, height);
+  else context.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
+}
+
+export function drawOverview(canvas, video, crop) {
+  const {videoWidth: w, videoHeight: h} = video;
+  const scale = Math.min(320 / w, 208 / h);
+  const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(video, 0, 0, width, height);
+  const x = crop.x * width / w, y = crop.y * height / h;
+  const rw = crop.w * width / w, rh = crop.h * height / h;
+  ctx.fillStyle = 'rgba(0,0,0,.42)';
+  ctx.beginPath();
+  ctx.rect(0, 0, width, height);
+  ctx.rect(x, y, rw, rh);
+  ctx.fill('evenodd');
+  ctx.strokeStyle = '#bdfa6a';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(x + 1.5, y + 1.5, Math.max(1, rw - 3), Math.max(1, rh - 3));
+}
+
+// Present driver zoom only when the device reports both limits and current value.
+export function cameraZoom(track) {
+  try {
+    const range = track?.getCapabilities?.().zoom;
+    const value = track?.getSettings?.().zoom;
+    if (!range || !track.applyConstraints ||
+        ![range.min, range.max, value].every(Number.isFinite) ||
+        range.min >= range.max || value < range.min || value > range.max) return null;
+    return {min: range.min, max: range.max, step: range.step > 0 ? range.step : .1, value};
+  } catch {
+    return null;
+  }
+}

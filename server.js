@@ -4,7 +4,8 @@ import {fileURLToPath} from 'node:url';
 import {join,extname} from 'node:path';
 const base=fileURLToPath(new URL('.',import.meta.url));
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.task':'application/octet-stream','.wasm':'application/wasm'};
-const files=new Set(['index.html','app.js','style.css','scene.js','detector.js','geometry.js','classifier.js','vision.js','pose.task']);
+const files=new Set(['index.html','app.js','style.css','scene.js','detector.js','geometry.js','classifier.js','vision.js','pose.task',
+  'zoom.js','detail.js','detail-model.js','detail-worker.js','detail-weights.js']);
 const port=Number(process.env.PORT||8796);
 createServer((req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');

@@ -1,6 +1,10 @@
 import { drawScene } from './scene.js';
 import { Detector, holdSeconds } from './detector.js';
 import { makeCameraModel } from './vision.js';
+import { Framing, pointInImage, drawVideoFrame, drawOverview, cameraZoom } from './zoom.js';
+import { captureDetail, signalRegion, DetailPanel } from './detail.js';
+
+export { drawVideoFrame };
 
 const zone = 'Scena Nord';
 const demoDuration = 60000;
@@ -53,15 +57,16 @@ export function cameraConstraints(id) {
   return {audio: false, video: {...choice, resizeMode: {exact: 'none'}, height: {ideal: 2160}}};
 }
 
-export function drawVideoFrame(canvas, context, video) {
-  const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
-  const width = Math.round(video.videoWidth * scale), height = Math.round(video.videoHeight * scale);
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-    canvas.parentElement.classList.toggle('portrait', height > width);
+export async function openCamera(media, id, current = () => true) {
+  const request = cameraConstraints(id);
+  try {
+    return await media.getUserMedia(request);
+  } catch (error) {
+    if (!current() || error.name !== 'OverconstrainedError' ||
+        (error.constraint && error.constraint !== 'resizeMode')) throw error;
+    // Keep the selected device and preference for a high native resolution.
+    return media.getUserMedia({...request, video: {...request.video, resizeMode: {ideal: 'none'}}});
   }
-  context.drawImage(video, 0, 0, width, height);
 }
 
 const clock = ms => {
@@ -82,11 +87,126 @@ function monitor() {
   const video = byId('video'), progress = document.querySelector('progress');
   const play = byId('play'), stop = byId('stop'), device = byId('device');
   const review = byId('review'), items = byId('items');
+  const framingBar = byId('framing'), overview = byId('overview'), zoom = byId('zoom');
+  const deviceZoom = byId('cameraZoom'), detail = new DetailPanel(byId);
   const buttons = {demo: byId('demo'), camera: byId('camera'), video: byId('load')};
   let session, detector, mode, reviewing, model, url;
   let phase, raf, generation = 0, lastSample, lastMediaTime, lastFresh;
+  let adjusting = false;
+  const framing = new Framing(() => {
+    // A held gesture must start over even when its new position looks identical.
+    detector = new Detector();
+    detail.clear();
+    if (!framing.width) return;
+    const {w, h} = framing.crop;
+    const cropped = framing.zoom > 1;
+    zoom.value = framing.zoom;
+    byId('factor').textContent = factorLabel(framing.zoom);
+    byId('scope').dataset.crop = String(cropped);
+    byId('scope').textContent = cropped ? 'Se analizează doar zona verde' : 'Se analizează cadrul întreg';
+    byId('zoomHint').textContent = cropped
+      ? 'Exteriorul nu este monitorizat. Atinge imaginea sau miniatura pentru a muta zona.'
+      : 'Atinge imaginea pentru 3×. Mută zona din miniatură.';
+    byId('resolution').textContent = w + ' × ' + h + ' px din sursă';
+    byId('resetZoom').disabled = !cropped;
+    if (phase === 'playing') indicate('Încadrare nouă', 'Cronometrarea gestului reîncepe');
+  });
   video.muted = true;
   video.playsInline = true;
+
+  function factorLabel(value) {
+    return value.toLocaleString('ro-RO', {maximumFractionDigits: 2}) + '×';
+  }
+
+  function clearFraming() {
+    framing.resize(0, 0);
+    framingBar.hidden = true;
+    overview.getContext('2d').clearRect(0, 0, overview.width, overview.height);
+    canvas.removeAttribute('role');
+    canvas.removeAttribute('tabindex');
+    canvas.removeAttribute('aria-describedby');
+  }
+
+  function renderVideo() {
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    framing.resize(video.videoWidth, video.videoHeight);
+    const crop = framing.crop;
+    drawVideoFrame(canvas, context, video, crop);
+    drawOverview(overview, video, crop);
+    if (framingBar.hidden) {
+      framingBar.hidden = false;
+      canvas.setAttribute('role', 'button');
+      canvas.tabIndex = 0;
+      canvas.setAttribute('aria-describedby', 'zoomHint scope');
+    }
+  }
+
+  for (const surface of [canvas, overview]) {
+    surface.onclick = event => {
+      if (framingBar.hidden) return;
+      const point = pointInImage(surface.getBoundingClientRect(), surface, event.clientX, event.clientY);
+      if (!point) return;
+      framing.focus(point, surface === overview);
+      renderVideo();
+    };
+    surface.onkeydown = event => {
+      if (framingBar.hidden) return;
+      const point = {ArrowLeft:[.25,.5], ArrowRight:[.75,.5], ArrowUp:[.5,.25],
+        ArrowDown:[.5,.75], Enter:[.5,.5], ' ':[.5,.5]}[event.key];
+      if (!point) return;
+      event.preventDefault();
+      framing.focus({x: point[0], y: point[1]});
+      renderVideo();
+    };
+  }
+  zoom.oninput = () => {
+    framing.set(zoom.valueAsNumber);
+    renderVideo();
+  };
+  byId('resetZoom').onclick = () => {
+    framing.set(1);
+    renderVideo();
+  };
+  byId('enhance').onclick = () => {
+    if (framingBar.hidden || video.readyState < 2) return;
+    framing.resize(video.videoWidth, video.videoHeight);
+    const ms = mode === 'video' ? video.currentTime * 1000 : session.elapsed();
+    try {
+      detail.open(captureDetail(video, framing.crop), labels[mode] + ' · ' + clock(ms) + ' · ' + factorLabel(framing.zoom));
+    } catch {
+      byId('zoomHint').textContent = 'Cadrul nu a putut fi extras. Încearcă din nou.';
+    }
+  };
+
+  function showCameraZoom(track) {
+    const settings = cameraZoom(track);
+    byId('cameraZoomRow').hidden = !settings;
+    if (!settings) return;
+    Object.assign(deviceZoom, settings);
+    deviceZoom.disabled = false;
+    byId('cameraFactor').textContent = factorLabel(settings.value);
+  }
+
+  deviceZoom.onchange = async () => {
+    const track = video.srcObject?.getVideoTracks()[0];
+    if (adjusting || !cameraZoom(track)) return;
+    const token = generation, requested = deviceZoom.valueAsNumber;
+    adjusting = deviceZoom.disabled = true;
+    byId('cameraFactor').textContent = '…';
+    indicate('Ajustare cameră', 'Analiză suspendată');
+    try {
+      await track.applyConstraints({...track.getConstraints?.(), advanced: [{zoom: requested}]});
+    } catch { /* The actual value is read back below even if the driver declines. */ }
+    if (token !== generation) return;
+    adjusting = false;
+    detector = new Detector();
+    detail.clear();
+    showCameraZoom(track);
+    const confirmed = cameraZoom(track)?.value;
+    if (confirmed === undefined || Math.abs(confirmed - requested) > .001) {
+      byId('cameraFactor').textContent += ' · cerere neconfirmată';
+    }
+  };
 
   window.voostExport = () => session.export();
   byId('export').onclick = () => {
@@ -173,6 +293,12 @@ function monitor() {
     const card = document.createElement('button');
     card.className = 'event';
     const snapshot = capture(canvas);
+    let region = null;
+    if (mode !== 'demo') {
+      try {
+        region = captureDetail(video, signalRegion(framing.crop, canvas, points));
+      } catch { /* Optional detail capture must never suppress an alert. */ }
+    }
     mark(snapshot.getContext('2d'), points);
     const label = document.createElement('span');
     label.textContent = partial ? 'X sus · umeri ascunși' : 'Posibil X deasupra capului';
@@ -184,6 +310,8 @@ function monitor() {
     card.onclick = () => {
       reviewing = card;
       byId('frame').replaceChildren(capture(snapshot));
+      byId('enhanceSignal').hidden = !region;
+      byId('enhanceSignal').onclick = region ? () => detail.open(region, 'Semnal · ' + location.textContent) : null;
       byId('detail').textContent = labels[mode] + ' · ' + location.textContent +
         (partial ? ' · Umeri parțial sau complet ascunși. Asocierea brațelor este incertă. ' : ' · ') +
         'Verifică dacă antebrațele aceleiași persoane se intersectează clar deasupra creștetului. Închiderea actualizează doar lista locală.';
@@ -202,6 +330,7 @@ function monitor() {
       (items.firstElementChild || (play.hidden ? stop : play)).focus({preventScroll: true});
     }
     reviewing = null;
+    byId('enhanceSignal').onclick = null;
     byId('frame').replaceChildren();
   };
 
@@ -236,16 +365,19 @@ function monitor() {
           drawScene(context, time / 1000);
           observe(detector.step(context.getImageData(0, 0, canvas.width, canvas.height), time / 1000), time);
           updateTime(time);
-        } else if (video.readyState >= 2 && video.videoWidth && video.currentTime !== lastMediaTime) {
+        } else if (video.readyState >= 2 && video.videoWidth && video.videoHeight && video.currentTime !== lastMediaTime) {
           lastMediaTime = video.currentTime;
           lastFresh = time;
           const frame = mode === 'video' ? Math.round(lastMediaTime * 1000) : time;
-          drawVideoFrame(canvas, context, video);
-          const {poses, people} = model.run(canvas, frame / 1000);
-          const result = detector.observe(poses, frame / 1000);
-          observe(result, frame, time, result.visible < people);
+          renderVideo();
+          if (!adjusting) {
+            const {poses, people} = model.run(canvas, frame / 1000);
+            const result = detector.observe(poses, frame / 1000);
+            observe(result, frame, time, result.visible < people);
+          }
           updateTime(frame);
         } else if (time - lastFresh > 900) {
+          if (!framingBar.hidden) clearFraming();
           indicate('Imagine întreruptă', 'Nu sunt disponibile cadre noi', true);
           context.clearRect(0, 0, canvas.width, canvas.height);
         }
@@ -259,6 +391,8 @@ function monitor() {
 
   function release() {
     generation++;
+    adjusting = false;
+    showCameraZoom(null);
     cancelAnimationFrame(raf);
     video.pause();
     if (video.srcObject) {
@@ -271,6 +405,8 @@ function monitor() {
 
   function reset(source, file) {
     release();
+    detail.clear();
+    clearFraming();
     if (url && (file || source !== 'video')) {
       video.removeAttribute('src');
       video.load();
@@ -283,6 +419,7 @@ function monitor() {
     lastSample = lastMediaTime = -Infinity;
     lastFresh = 0;
     reviewing = null;
+    byId('enhanceSignal').onclick = null;
     if (review.open) review.close('back');
     byId('frame').replaceChildren();
     items.replaceChildren();
@@ -336,6 +473,7 @@ function monitor() {
   function halt(message, isError = false) {
     session.pause();
     release();
+    clearFraming();
     context.clearRect(0, 0, canvas.width, canvas.height);
     controls('stopped');
     notice(message);
@@ -376,12 +514,13 @@ function monitor() {
         }
         notice('Se solicită acces la cameră…');
         try {
-          const stream = await navigator.mediaDevices.getUserMedia(cameraConstraints(device.value));
+          const stream = await openCamera(navigator.mediaDevices, device.value, () => token === generation);
           if (token !== generation) {
             stream.getTracks().forEach(track => track.stop());
             return;
           }
           video.srcObject = stream;
+          showCameraZoom(stream.getVideoTracks()[0]);
           stream.getVideoTracks()[0].onended = () => {
             if (token === generation) fail('Camera s-a deconectat. Verifică dispozitivul și repornește camera.');
           };
