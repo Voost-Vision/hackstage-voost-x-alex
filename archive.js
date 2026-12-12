@@ -49,6 +49,7 @@ export class ArchiveRun {
     this.type = source==='camera' ? recordingType() : file?.type;
     this.report = {version:1,source,started_at:stamp(),status:'interrupted',duration_ms:0,
       settings:[settings],events:[],errors:[],interruptions:[],mime:this.type || null};
+    if (source==='camera') this.report.manual_marks = [];
     this.notify('pending','Se deschide arhiva…');
     this.enqueue(async () => {
       const result = await this.request('',{report:this.report,size:file?.size,
@@ -64,7 +65,7 @@ export class ArchiveRun {
   }
   progress() {
     if (this.report.archive_error) return;
-    const text = this.closing ? 'Se finalizează' : this.recorder ? 'Înregistrare fără microfon' :
+    const text = this.closing ? 'Se finalizează · așteaptă confirmarea' : this.recorder ? 'Înregistrare fără microfon' :
       this.report.source==='video' && !this.originalSaved ? 'Copiere original' : 'Jurnal activ';
     this.notify('pending',text,this.id,this.bytes);
   }
@@ -100,8 +101,8 @@ export class ArchiveRun {
       });
     }
   }
-  camera(stream) {
-    if (this.closing || this.report.archive_error) return;
+  camera(stream, page = globalThis.window) {
+    if (this.report.source!=='camera' || this.recorder || this.closing || this.report.archive_error) return;
     try {
       if (!this.type) throw Error();
       const video = new MediaStream(stream.getVideoTracks());
@@ -127,13 +128,34 @@ export class ArchiveRun {
       this.recordStart = performance.now();
       this.report.recording_started_at = stamp();
       this.report.mime = recorder.mimeType;
+      // Each recording protects its own final write, even across a source change.
+      const warn = event => {
+        event.preventDefault();
+        event.returnValue = true;
+      };
+      page?.addEventListener('beforeunload',warn);
+      this.removeWarning = () => page?.removeEventListener('beforeunload',warn);
       this.progress();
       this.checkpoint();
     } catch { this.failed('Înregistrarea video nu este disponibilă în acest browser'); }
   }
+  get recording() {
+    return this.recorder?.state==='recording' && !this.closing && !this.report.archive_error;
+  }
+  get recordingMs() {
+    if (!this.recorder) return null;
+    return this.report.recording_duration_ms ?? Math.round(performance.now()-this.recordStart);
+  }
+  markX() {
+    if (!this.recording) return null;
+    const mark = {kind:'x',recording_ms:this.recordingMs};
+    this.report.manual_marks.push(mark);
+    this.checkpoint();
+    return mark;
+  }
   stopRecorder() {
     if (!this.recorder || this.report.recording_duration_ms !== undefined) return;
-    this.report.recording_duration_ms = Math.round(performance.now()-this.recordStart);
+    this.report.recording_duration_ms = this.recordingMs;
     try {
       if (this.recorder.state !== 'inactive') this.recorder.stop();
     } catch { this.failed('Oprirea înregistrării a eșuat'); }
@@ -148,9 +170,7 @@ export class ArchiveRun {
   }
   event(event) {
     if (this.closing) return;
-    if (this.recordStart !== undefined) {
-      event.recording_ms = Math.round(performance.now()-this.recordStart);
-    }
+    if (this.recording) event.recording_ms = this.recordingMs;
     this.report.events.push(event);
     this.checkpoint();
   }
@@ -182,7 +202,10 @@ export class ArchiveRun {
         this.failed('Arhivă incompletă');
         return;
       }
-      this.notify('saved',result.status==='complete'?'Salvat · complet':'Salvat · întrerupt',this.id,this.bytes);
+      const saved = result.status==='complete' ? 'Salvat · complet' : 'Salvat · întrerupt';
+      const count = this.report.manual_marks?.length;
+      const marks = count ? ' · '+count+(count===1?' marcaj X manual':' marcaje X manuale') : '';
+      this.notify('saved',saved+marks,this.id,this.bytes);
     });
   }
   finish(reason, complete = false) {
@@ -196,7 +219,7 @@ export class ArchiveRun {
     Object.assign(this.report,{ended_at:stamp(),reason,status:complete?'complete':'interrupted',duration_ms:this.elapsed()});
     this.progress();
     this.stopRecorder();
-    this.done = this.flush();
+    this.done = this.flush().finally(()=>this.removeWarning?.());
     return this.done;
   }
   async flush() {

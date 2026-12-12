@@ -151,8 +151,7 @@ test('space check refuses an impossible original without allocating or writing i
   assert.deepEqual(await readdir(join(root,id)),['session.json']);
 });
 
-test('camera records video tracks only, drains the last blob after stop and never reuses a session',async t=>{
-  const {run,read,root} = await fixture(t);
+function syntheticCamera(t) {
   const originalStream = globalThis.MediaStream, originalRecorder = globalThis.MediaRecorder;
   t.after(()=>{globalThis.MediaStream=originalStream; globalThis.MediaRecorder=originalRecorder;});
   const video = {kind:'video'};
@@ -167,10 +166,114 @@ test('camera records video tracks only, drains the last blob after stop and neve
       setImmediate(()=>{ this.emit('end'); this.onstop(); });
     }
   };
+  return {getVideoTracks:()=>[video],getTracks:()=>[video,{kind:'audio'}]};
+}
+
+test('manual X marks use the video clock even with zero detections and survive finalization',async t=>{
+  const {run,read,root} = await fixture(t);
+  const camera = syntheticCamera(t);
+  let time = 8000;
+  t.mock.method(performance,'now',()=>time);
+  const a = run('camera');
+  assert.equal(a.markX(),null);
+  a.camera(camera);
+  a.recorder.emit('original');
+  time += 2050;
+  assert.equal(a.recordingMs,2050);
+  assert.deepEqual(a.markX(),{kind:'x',recording_ms:2050});
+  await a.queue;
+  const checkpoint = await read(a.id);
+  assert.equal(checkpoint.archive,'pending');
+  assert.deepEqual(checkpoint.manual_marks,[{kind:'x',recording_ms:2050}]);
+  time += 3250;
+  a.markX();
+  time += 500;
+  const done = a.finish('stop',true);
+  assert.equal(a.markX(),null);
+  await done;
+  const saved = await read(a.id);
+  assert.equal(saved.archive,'saved');
+  assert.equal(saved.recording_duration_ms,5800);
+  assert.deepEqual(saved.manual_marks,[{kind:'x',recording_ms:2050},{kind:'x',recording_ms:5300}]);
+  assert.deepEqual(saved.events,[]);
+  assert.equal(await readFile(join(root,a.id,'camera.webm'),'utf8'),'originalend');
+});
+
+test('a manual mark cannot take a detection verdict or start a second recorder',async t=>{
+  const {run,read} = await fixture(t);
+  const camera = syntheticCamera(t);
+  const a = run('camera');
+  a.camera(camera);
+  const recorder = a.recorder;
+  a.markX();
+  a.camera(camera);
+  assert.equal(a.recorder,recorder);
+  a.event({frame_ms:1200,shown_ms:1214,verdict:null});
+  a.markX();
+  await a.finish('stop',true);
+  await a.verdict(0,'verified');
+  const saved = await read(a.id);
+  assert.equal(saved.events.length,1);
+  assert.equal(saved.events[0].verdict,'verified');
+  assert.equal(saved.manual_marks.length,2);
+  assert.ok(saved.manual_marks.every(mark=>!('verdict' in mark)));
+  assert.match(a.messages.at(-1)[1],/2 marcaje X/);
+});
+
+test('closing the page warns from camera start through the final server reply, even after switching runs',async t=>{
+  const {run} = await fixture(t);
+  const camera = syntheticCamera(t);
+  const page = new EventTarget();
+  const canLeave = () => page.dispatchEvent(new Event('beforeunload',{cancelable:true}));
+  const a = run('camera'), b = run('camera');
+  assert.ok(canLeave());
+  a.camera(camera,page);
+  assert.ok(!canLeave());
+  const previous = a.finish('source-change');
+  assert.ok(!canLeave());
+  b.camera(camera,page);
+  await previous;
+  assert.ok(!canLeave());
+  const final = b.finish('disabled');
+  assert.ok(!canLeave());
+  await final;
+  assert.ok(canLeave());
+});
+
+test('a late failed camera confirmation never becomes saved and releases the close warning',async t=>{
+  const camera = syntheticCamera(t);
+  const page = new EventTarget();
+  const states = [];
+  const finishing = Promise.withResolvers(), reply = Promise.withResolvers();
+  const a = new ArchiveRun({source:'camera',settings,elapsed:()=>0,notify:state=>states.push(state),
+    request:async(path,body,offset)=>{
+      if (path.endsWith('/media')) return {id:'test',bytes:offset+body.size};
+      if (path.endsWith('/finish')) {
+        finishing.resolve();
+        return reply.promise;
+      }
+      return {id:'test',archive:'pending'};
+    }});
+  a.camera(camera,page);
+  a.markX();
+  const done = a.finish('stop',true);
+  await finishing.promise;
+  assert.equal(states.at(-1),'pending');
+  assert.equal(page.dispatchEvent(new Event('beforeunload',{cancelable:true})),false);
+  reply.resolve({id:'test',archive:'saved',bytes:0});
+  await done;
+  assert.equal(states.at(-1),'failed');
+  assert.ok(!states.includes('saved'));
+  assert.equal(page.dispatchEvent(new Event('beforeunload',{cancelable:true})),true);
+});
+
+test('camera records video tracks only, drains the last blob after stop and never reuses a session',async t=>{
+  const {run,read,root} = await fixture(t);
+  const camera = syntheticCamera(t);
   for (const reason of ['source-change','stop','disabled']) {
     const a=run('camera');
-    a.camera({getVideoTracks:()=>[video],getTracks:()=>[video,{kind:'audio'}]});
-    assert.deepEqual(a.recorder.stream.tracks,[video]);
+    a.camera(camera);
+    assert.deepEqual(a.recorder.stream.tracks,camera.getVideoTracks());
     assert.equal(a.recorder.state,'recording');
     a.recorder.emit('first');
     a.recorder.emit('second');
