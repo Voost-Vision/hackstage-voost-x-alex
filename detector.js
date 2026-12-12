@@ -89,12 +89,15 @@ function face(read) {
 
 // Two confident, approximately horizontal shoulders and both complete arms
 // in one pose can locate the head band without any facial landmark.
-function bodyAnchor(shoulders) {
+export function bodyAnchor(shoulders) {
   if (!shoulders.every(Boolean)) return null;
   const span = distance(...shoulders);
   if (!span || Math.abs(shoulders[0][1]-shoulders[1][1]) > .28*span) return null;
   const [x,y] = midpoint(...shoulders);
-  return {span,crown:[x,y-.8*span],inferredHead:true};
+  // The head is above the shoulder midpoint in body coordinates.
+  // Align the normal towards the top for either camera orientation.
+  const dx=shoulders[1][0]-shoulders[0][0], dy=shoulders[1][1]-shoulders[0][1];
+  return {span,crown:[x+.8*dy*Math.sign(dx),y-.8*Math.abs(dx)],inferredHead:true};
 }
 
 // A projected forearm across the expected face can corrupt even facial
@@ -141,7 +144,7 @@ export function fromLandmarks(landmarks,w,h) {
       return handCluster(tips,body?.span ?? head?.span ?? Infinity);
     });
     // Keep even unusable poses for conflict checks before filtering.
-    poses.push({...head,shoulders,arms,hips,hands,claims:[13,14,15,16].map(i => read(i)),
+    poses.push({...head,shoulders,arms,hips,hands,multiple:landmarks.length>1,claims:[13,14,15,16].map(i => read(i)),
       shoulderClaims:[read(11),read(12)]});
   }
   return independentPoses(poses);
@@ -249,7 +252,7 @@ export class Detector {
     const people = independentPoses(poses)
       .map(p => ({points:p.arms,f:features(p)})).filter(({f}) => f && f.s>=46);
     const events=[], active=[];
-    const solo = continuous && poses.length===1 && this.tracks.length===1;
+    const solo = continuous && poses.length===1 && !poses[0].multiple && this.tracks.length===1;
     const matched = associate(people,this.tracks,previous,dt,solo);
     for (const person of matched) {
       const {points,f} = person;

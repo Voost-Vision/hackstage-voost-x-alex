@@ -1,7 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Detector, fromLandmarks} from '../detector.js';
-import {liveGuidance} from '../guidance.js';
+import {liveGuidance,RecentAnalysis} from '../guidance.js';
+
+test('manual mark can be late, keeps counts only and expires old sessions',()=>{
+  const recent=new RecentAnalysis(), p=posture();
+  recent.observe(120,[p],{active:[{held:.87}],event:false});
+  p[15].visibility=.1;
+  recent.observe(320,[p],{active:[],visible:0,event:false});
+  assert.match(recent.summary(4900),/0,8 s.*0 cadre cu semnal.*încheieturi neclare în 1 din 2/);
+  assert.deepEqual(Object.keys(recent.samples[0]),['ms','held','issue','event']);
+  assert.match(recent.summary(11000),/Fără cadre/);
+  recent.observe(12000,[p],{active:[{held:1.2}],event:true});
+  assert.match(recent.summary(12100),/1 cadru cu semnal/);
+  assert.match(recent.summary(0),/Fără cadre/);
+});
 
 function posture() {
   const pose = [];

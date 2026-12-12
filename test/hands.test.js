@@ -95,6 +95,21 @@ test('secondary review accepts only the callback and pixels for its own fresh sa
   assert.deepEqual(calls,[80]);
 });
 
+test('an exact two-hand frame still reviews at 200 ms but never paints stale fingers',t=>{
+  const {ctx,overlay,workers,raw}=fixture(t), worker=workers[0], calls=[];
+  let time=10;
+  t.mock.method(performance,'now',()=>time);
+  worker.send({ready:true});
+  for (const delay of [200,451]) {
+    const stamp=time;
+    overlay.sample(raw,data=>calls.push(data.time));
+    time+=delay;
+    worker.send({time:stamp,landmarks:[points,points],gestures:[],pixels:new Uint8ClampedArray(4),width:1});
+    assert.equal(ctx.dots.length,0);
+  }
+  assert.deepEqual(calls,[10]);
+});
+
 test('only one copy in flight, clear immediately on loss, ignore responses from before a zoom or source switch', t => {
   const {ctx,status,overlay,workers,raw,original} = fixture(t);
   const first = workers[0];

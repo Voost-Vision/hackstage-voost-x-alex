@@ -39,7 +39,7 @@ Monitorul și copia folosită pentru afișarea degetelor au latura lungă de cel
 
 Scoate mâna din cadru, mută zoomul și comută pe **Original**. Verifică dispariția reperelor vechi. Debifează **Mâini live** pentru a opri urmărirea mâinilor. Reperele mâinilor pot ajuta la verificarea unui posibil X. Ele nu declanșează semnalări automate și nu apar în filmarea salvată, jurnal sau export.
 
-Modelul de mâini primește o copie a zonei analizate, câte un cadru în lucru într-un Web Worker local. Punctele pot întârzia sau lipsi la mișcări rapide, suprapuneri ori procesare lentă. Un rezultat fără mâini șterge imediat marcajele degetelor. Rezultatele mai vechi de 180 ms expiră. Dacă modelul de mâini lipsește sau browserul nu îl poate rula, indicatorul arată **Doar brațe**. Reperele Pose și analiza X continuă. Pentru un model lipsă rulează din nou `npm run setup` și reîncepe proba.
+Modelul de mâini primește o copie a zonei analizate, câte un cadru în lucru într-un Web Worker local. Punctele pot întârzia sau lipsi la mișcări rapide, suprapuneri ori procesare lentă. Un rezultat fără mâini șterge imediat marcajele degetelor. Marcajele degetelor expiră după 180 ms. Pentru verificarea separată a unei imagini originale sincronizate, o pereche de mâini poate fi folosită până la 450 ms, fără redesenarea degetelor expirate. Dacă modelul de mâini lipsește sau browserul nu îl poate rula, indicatorul arată **Doar brațe**. Reperele Pose și analiza X continuă. Pentru un model lipsă rulează din nou `npm run setup` și reîncepe proba.
 
 ### Cum găsești un X care a trecut neobservat
 
@@ -54,6 +54,8 @@ Marcajul consemnează momentul raportat manual. Îl poți compara cu semnalăril
 Pentru o probă individuală, începe la 1×. Lasă loc deasupra mâinilor, păstrează ambii umeri și coatele vizibile și alege un fundal care contrastează cu mânecile. Într-un cadru larg poți bifa **Cadru individual**. La 1× aplicația păstrează înălțimea sursei și limitează lățimea la trei sferturi din înălțime. Mută zona prin atingere sau din miniatură. Numai dreptunghiul verde este analizat. **Reset 1×** revine la cadrul complet. Înregistrarea păstrează întotdeauna cadrul livrat de cameră.
 
 Cu **Mâini live** activ, segmentul galben de la umăr până la cot arată că încheietura nu este urmărită suficient de bine. Verifică mesajul de sub imagine și frecvența analizelor. Dacă ai făcut un X pe care monitorul l-a ratat, apasă **Am făcut X** în timpul înregistrării, apoi **Oprește și salvează**.
+
+După un marcaj, aplicația rezumă ultimele 10 secunde de analiză, inclusiv cea mai lungă durată X observată, cadrele cu semnal și cea mai frecventă problemă observată. Rezumatul poate include mai multe încercări. Nu stabilește cauza exactă a ratării. Fereastra păstrează temporar doar momente și rezultate, fără coordonate sau imagini suplimentare. Marcajul din jurnal rămâne independent.
 
 ### Cum citești rezultatul
 

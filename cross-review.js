@@ -51,7 +51,7 @@ function candidate(pose,palms,px) {
   const support=[[15,u],[16,v]].some(([i,w])=>visible(pose[i],.62) && distance(px(pose[i]),w)<.25*s);
   if (!support && worst<.96) return null;
   const disagreement=[[15,u],[16,v]].some(([i,w])=>!visible(pose[i],.62) || distance(px(pose[i]),w)>.25*s);
-  return {points:[e,f,u,v],s,cross,pose,support,ambiguous:disagreement};
+  return {points:[e,f,u,v],s,cross,pose,shoulders:[a,b],support,ambiguous:disagreement};
 }
 
 export function pairedArms(poses,hands,width,height,diagnostic={}) {
@@ -79,10 +79,38 @@ export function pairedArms(poses,hands,width,height,diagnostic={}) {
   return match;
 }
 
+// Both review methods see the same monitor. Keep one card per continuous
+// crossing, even if gloves, sleeves and fingers become visible in turn.
+export class ReviewEpisodes {
+  constructor() { this.reset(); }
+  reset() { this.shown=[]; }
+  observe(ms,points,trigger,automatic=false) {
+    this.shown=this.shown.filter(row=>ms-row.ms<=850);
+    if (!points) return false;
+    const center=midpoint(points[0],points[1]);
+    const size=Math.max(distance(points[0],points[1]),distance(points[2],points[3]));
+    const known=this.shown.find(r=>distance(center,r.center)<.35*Math.min(r.size,size));
+    if (known) {
+      if (automatic) {
+        known.card?.remove();
+        known.card=null;
+      }
+      // The worker can finish after the next synchronous Pose observation.
+      if (ms>=known.ms) Object.assign(known,{ms,center,size});
+      return false;
+    }
+    if (!trigger && !automatic) return false;
+    const episode={ms,center,size};
+    this.shown.push(episode);
+    return automatic ? false : episode;
+  }
+}
+
 export class CrossReview {
   constructor(){this.reset()}
   reset(){
     this.last=null;
+    this.activePoints=null;
     this.paused=false;
     this.latched=false;
     this.agreement=new Detector();
@@ -91,11 +119,16 @@ export class CrossReview {
     this.supported=0;
     this.ambiguous=false;
     this.end=-Infinity;
+    this.interval=0;
   }
   observe(poses,hands,width,height,time,primary=false) {
     if (!Number.isFinite(time)) { this.reset(); return null; }
     if (time<=this.end) this.reset();
+    const step=time-this.end;
+    const limit=Math.min(.45,Math.max(.25,1.5*this.interval));
+    this.interval=step<=.45+1e-9 ? step : 0;
     this.end=time;
+    this.activePoints=null;
     const agree=handEvidence(poses,hands,width,height);
     const strict=this.agreement.observe(agree,time);
     const diagnostic={};
@@ -121,8 +154,13 @@ export class CrossReview {
     }
     const points=p?.points ?? strict.active[0].points;
     const anchor=midpoint(points[2],points[3]), scale=distance(points[2],points[3]);
+    const shoulders=p?.shoulders ?? agree[0].shoulders;
+    const span=distance(...shoulders);
     const prev=this.last;
-    if (prev && time-prev.time<=(this.paused ? .36 : .25)+1e-9 &&
+    const continuousBody=prev && Math.abs(Math.log(span/prev.span))<.25 &&
+      shoulders.every((point,i)=>distance(point,prev.shoulders[i])<.22*span &&
+        distance(points[i],prev.elbows[i])<.25*span);
+    if (continuousBody && time-prev.time<=(this.paused ? .36 : limit)+1e-9 &&
         distance(anchor,prev.anchor)<.42*scale && Math.abs(Math.log(scale/prev.scale))<.35 &&
         this.count>0) {
       if (!this.paused) this.held+=time-prev.time;
@@ -132,7 +170,9 @@ export class CrossReview {
       this.ambiguous=false;
     }
     this.paused=false;
-    this.last={time,anchor,scale,wrists:points.slice(2)};
+    if (!continuousBody && prev && !primary) this.latched=false;
+    this.activePoints=points;
+    this.last={time,anchor,scale,wrists:points.slice(2),span,shoulders,elbows:points.slice(0,2)};
     this.count++;
     if (p?.support || strict.active.length) this.supported++;
     this.ambiguous ||= Boolean(p?.ambiguous);

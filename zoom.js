@@ -51,12 +51,21 @@ export class Framing {
   }
   resize(width, height) {
     if (width === this.width && height === this.height) return;
+    // A nonzero resize with the same aspect ratio is the same stream.
+    // Re-express the old crop in the new source's native pixels. Source
+    // changes always pass through resize(0,0) and discard all tracks.
+    let previous;
+    if (this.width && this.height && width && height &&
+        Math.abs(width*this.height-height*this.width)<=Math.max(width,this.width)) {
+      const c=this.crop, sx=width/this.width, sy=height/this.height;
+      previous={x:c.x*sx,y:c.y*sy,w:c.w*sx,h:c.h*sy};
+    }
     this.width = width;
     this.height = height;
     this.individual = false;
     this.zoom = 1;
     this.cx = this.cy = .5;
-    this.onChange();
+    this.onChange(previous);
   }
   set(zoom, x = this.cx, y = this.cy) {
     const factor = Number.isFinite(zoom) ? clamp(zoom, 1, 12) : 1;
@@ -64,7 +73,10 @@ export class Framing {
     const cy = factor === 1 ? .5 : fraction(y);
     if (factor === this.zoom && cx === this.cx && cy === this.cy) return false;
     const previous=this.crop;
+    const priorZoom=this.zoom;
     Object.assign(this, {zoom: factor, cx, cy});
+    const next=this.crop;
+    if (factor===priorZoom && previous.x===next.x && previous.y===next.y) return false;
     this.onChange(previous);
     return true;
   }

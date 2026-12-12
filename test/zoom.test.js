@@ -84,6 +84,40 @@ test('zoom does not repeat an already signalled X or carry partial progress', ()
   }
 });
 
+test('taps against the same physical crop boundary never restart the hold',()=>{
+  let changes=0;
+  const f=new Framing(()=>changes++);
+  f.resize(1920,1080);
+  f.setIndividual(true);
+  f.focus({x:.05,y:.5},true);
+  const old=f.crop, count=changes;
+  assert.equal(f.focus({x:.10,y:.5},true),false);
+  assert.deepEqual(f.crop,old);
+  assert.equal(changes,count);
+});
+
+test('a new resolution in the same stream reprojects an individual latch, a new source clears it',()=>{
+  let d=new Detector(), monitor;
+  const f=new Framing(prev=>{
+    d=prev ? d.reframed(prev,f.crop,monitor.width,monitor.height,f.monitor) : new Detector();
+    monitor=f.monitor;
+  });
+  f.resize(1920,1080);
+  f.setIndividual(true);
+  const p={crown:[360,350],span:160,shoulders:[[280,478],[440,478]],
+    arms:[[304,334],[416,334],[399,245],[321,245]]};
+  for(let i=0;i<15;i++) d.observe([p],i/10);
+  assert.equal(d.tracks[0].latched,true);
+  f.resize(1280,720);
+  assert.equal(d.tracks.length,1);
+  assert.equal(d.tracks[0].latched,true);
+  assert.equal(d.tracks[0].x,f.monitor.width/2);
+  assert.ok(Math.abs(d.tracks[0].y-350*f.monitor.height/960)<1e-8);
+  f.resize(0,0);
+  f.resize(1280,720);
+  assert.equal(d.tracks.length,0);
+});
+
 test('individual framing preserves vertical reach and maps only the analysed strip', () => {
   const f=new Framing(()=>{});
   f.resize(3840,2160);

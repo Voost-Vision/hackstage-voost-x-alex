@@ -194,7 +194,10 @@ export class HandOverlay {
         clearTimeout(this.expiry);
         this.freshUntil = time + 180;
         this.hands = remaining > 0 ? handViews(data) : [];
-        if (callback && data.time === time && remaining > 0) callback(data);
+        // A delayed reply may still review its own unmodified frame.
+        // Never paint stale fingers onto the current monitor.
+        const pairedFrame = data.pixels && data.landmarks?.length===2 && remaining>=-270;
+        if (callback && data.time === time && (remaining > 0 || pairedFrame)) callback(data);
         if (this.hands.length) {
           this.expiry = setTimeout(() => { this.hands = []; this.paint(); }, remaining);
         }

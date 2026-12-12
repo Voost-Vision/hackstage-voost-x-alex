@@ -113,6 +113,7 @@ h2{font-size:19px;letter-spacing:-.03em}
 #count{min-width:28px;padding:5px 8px;text-align:center;color:var(--lime);background:#283529;border-radius:7px}
 #items{overflow:auto;max-height:405px;flex:1 1 0}
 #items:empty{display:none}
+#suggestions{overflow:auto;max-height:405px}
 #empty{margin:auto;padding:28px 8px;text-align:center}
 #empty svg{margin:0 auto 13px;width:86px;display:block;stroke:#313d38;fill:none}
 #empty path{stroke:var(--lime);stroke-width:2}

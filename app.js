@@ -2,9 +2,9 @@ import { drawScene } from './scene.js';
 import { Detector, holdSeconds } from './detector.js';
 import { makeCameraModel } from './vision.js';
 import { HandOverlay } from './hands.js';
-import { liveGuidance } from './guidance.js';
+import { liveGuidance, RecentAnalysis } from './guidance.js';
 import { Cadence } from './cadence.js';
-import { CrossReview } from './cross-review.js';
+import { CrossReview, ReviewEpisodes } from './cross-review.js';
 import { SleeveReview } from './sleeve-review.js';
 import { Framing, AnalysisResolution, analysisFrame, pointInImage, drawVideoFrame, drawOverview, cameraZoom } from './zoom.js';
 import { captureDetail, signalRegion, DetailPanel } from './detail.js';
@@ -113,11 +113,12 @@ function monitor() {
   const local = isLaptop(location.origin,archive.dataset.archivePort);
   const pendingRuns = new Set();
   const cadence = new Cadence(), secondary = new CrossReview(), sleeves = new SleeveReview();
-  let lastSuggestion=-Infinity;
+  const episodes=new ReviewEpisodes(), recent=new RecentAnalysis();
   const guideBar = byId('guideBar'), rate = byId('cadence');
   const suggestions = byId('suggestions'), possible = byId('possible');
   function clearFeedback() {
     cadence.reset();
+    episodes.reset();
     secondary.reset();
     sleeves.reset();
     guideBar.hidden = true;
@@ -141,7 +142,13 @@ function monitor() {
     detector = previous ? detector.reframed(previous,framing.crop,canvas.width,canvas.height,framing.monitor) : new Detector();
     detail.clear();
     hands.clear();
-    clearFeedback();
+    if (phase==='playing' && previous) {
+      secondary.reset();
+      sleeves.reset();
+      episodes.reset();
+      byId('guidance').textContent='Încadrare nouă · verifică brațele în zona analizată.';
+      guideBar.dataset.active='false';
+    } else clearFeedback();
     resetAnalysis();
     if (!framing.width) return;
     byId('individualRow').hidden = framing.width <= Math.round(framing.height*.75);
@@ -253,6 +260,7 @@ function monitor() {
     byId('clock').hidden = !hidden;
     stop.textContent = hidden ? 'Oprește' : 'Oprește și salvează';
     markFeedback.textContent = '';
+    recent.reset();
     clearInterval(recordTimer);
     if (hidden) return;
     // Recording starts before analysis and continues between video frames.
@@ -267,7 +275,7 @@ function monitor() {
   markX.onclick = () => {
     const mark = run?.markX();
     if (mark) markFeedback.textContent = 'Marcaj manual nr. '+run.report.manual_marks.length+
-      ' · X la '+clock(mark.recording_ms);
+      ' · X la '+clock(mark.recording_ms)+' · '+recent.summary(mark.recording_ms);
   };
 
   function factorLabel(value) {
@@ -485,19 +493,18 @@ function monitor() {
       landmarks:points, handedness:handedness?.[i]?.[0]?.categoryName, score:handedness?.[i]?.[0]?.score,
     }));
     const hit = secondary.observe(sample.landmarks,pairs,width,pixels?.length/(4*width),sample.frame/1000,sample.primary);
-    if (!hit || !pixels) return;
+    const episode=episodes.observe(sample.frame,secondary.activePoints,!!hit);
+    if (!episode || !pixels) return;
     // Keep the clean, exact frame the worker actually saw, not a later video
     // frame. This card has no automatic event index and no archive verdict.
     const snapshot = document.createElement('canvas');
     snapshot.width=width;
     snapshot.height=pixels.length/(4*width);
     snapshot.getContext('2d').putImageData(new ImageData(pixels,width),0,0);
-    suggest(sample.frame,hit,snapshot);
+    episode.card=suggest(sample.frame,hit,snapshot);
   }
 
   function suggest(frame,hit,snapshot,sleeve=false) {
-    if (frame-lastSuggestion<holdSeconds*1000) return;
-    lastSuggestion=frame;
     const card=document.createElement('button'), title=document.createElement('span');
     const when=document.createElement('small'), action=document.createElement('em');
     card.className='event';
@@ -518,6 +525,7 @@ function monitor() {
     };
     suggestions.prepend(card);
     counts();
+    return card;
   }
 
   function flag(frame, {points, partial, inferredHead, level, held}, sampledAt) {
@@ -621,13 +629,18 @@ function monitor() {
             const pixels = analysisFrame(video, analysis.crop, analysis.size, input);
             const {poses, people, landmarks} = model.run(pixels, frame / 1000, canvas);
             const result = detector.observe(poses, frame / 1000);
+            if (mode==='camera' && run?.recording) recent.observe(run.recordingMs,landmarks,result);
             sample.landmarks = landmarks;
             // A single plausible Pose frame can disappear on the next
             // sample. Only a sustained X suppresses the independent review.
             sample.primary = result.active.some(item => item.sustained);
+            for (const active of result.active) {
+              if (active.sustained) episodes.observe(frame,active.points,false,true);
+            }
             if (trackHands.checked && !compareOriginal) {
               const hint=sleeves.observe(landmarks,raw,frame / 1000,sample.primary);
-              if (hint) suggest(frame,hint,capture(sourceFrame),true);
+              const episode=episodes.observe(frame,sleeves.activePoints,!!hint);
+              if (episode) episode.card=suggest(frame,hint,capture(sourceFrame),true);
             }
             feedback(landmarks, result, frame / 1000);
             const elapsed = performance.now() - started;
@@ -678,7 +691,7 @@ function monitor() {
 
   function reset(source, file, reason='source-change') {
     suggestions.replaceChildren();
-    lastSuggestion=-Infinity;
+    episodes.reset();
     session?.pause();
     finishArchive(reason);
     run = null;

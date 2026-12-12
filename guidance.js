@@ -6,6 +6,50 @@ const seconds = value => tenths(value).toFixed(1).replace('.', ',') + ' s';
 const joints = [[11,'umerii'],[13,'coatele'],[15,'încheieturile']];
 const margin = .04; // Doar pentru încadrare, fără efect asupra detectorului.
 
+// Keep only outcomes and times in memory, never landmarks or camera pixels.
+// The button can be pressed seconds after the gesture. Describe the window,
+// without guessing which of several attempts the operator meant.
+export class RecentAnalysis {
+  constructor() { this.reset(); }
+  reset() { this.samples=[]; }
+  trim(ms) {
+    if (ms<this.samples.at(-1)?.ms) this.reset();
+    while (this.samples.length && ms-this.samples[0].ms>10000) this.samples.shift();
+  }
+  observe(ms,landmarks,result) {
+    this.trim(ms);
+    const held=Math.max(0,...result.active.map(a=>a.held));
+    let issue='';
+    if (!result.active.length) {
+      if (!landmarks.length) issue='fără postură';
+      else if (landmarks.length>1) issue='mai multe posturi';
+      else if (result.visible) issue='poziție neacceptată ca X';
+      else {
+        const labels=['umeri','coate','încheieturi'];
+        const lost=joints.findIndex(([i])=>[i,i+1].some(k=>{
+          const p=landmarks[0][k];
+          return !(p?.x>=0 && p.x<=1 && p.y>=0 && p.y<=1 &&
+            p.visibility>=.62 && (p.presence??1)>=.62);
+        }));
+        issue=lost<0 ? 'postură nevalidată' : labels[lost]+' neclare';
+      }
+    }
+    this.samples.push({ms,held,issue,event:result.event});
+  }
+  summary(ms) {
+    this.trim(ms);
+    if (!this.samples.length) return 'Fără cadre analizate în ultimele 10 s.';
+    const issues=new Map();
+    for (const {issue} of this.samples) if (issue) issues.set(issue,(issues.get(issue)??0)+1);
+    const peak=Math.max(...this.samples.map(row=>row.held));
+    const signal=this.samples.filter(row=>row.event).length;
+    const main=[...issues].sort((a,b)=>b[1]-a[1])[0];
+    const reason=main ? ' · '+main[0]+' în '+main[1]+' din '+this.samples.length+' cadre' : '';
+    return 'Ultimele 10 s · X observat cel mult '+seconds(peak)+' · '+signal+
+      (signal===1?' cadru cu semnal':' cadre cu semnal')+reason+'.';
+  }
+}
+
 export function liveGuidance(landmarks, result) {
   const active = result?.active ?? [];
   const confirmed = result?.events?.[0] ?? active.find(item => item.sustained);

@@ -161,6 +161,40 @@ function landmarks(width=400,height=350,mirror=false) {
   return pose;
 }
 
+test('covered face follows the normal of tilted shoulders in either orientation',()=>{
+  for (const degrees of [-12,12]) for (const reflected of [false,true]) {
+    const a=degrees*Math.PI/180, c=Math.cos(a), s=Math.sin(a);
+    const p=[];
+    [[-50,0],[50,0],[-36,-15],[36,-15],[36,-70],[-36,-70]].forEach(([x,y],i)=>{
+      p[11+i]={x:(200+(reflected?-1:1)*(x*c-y*s))/400,y:(230+x*s+y*c)/350,visibility:.99};
+    });
+    const events=sample(new Detector(),fromLandmarks([p],400,350),0,20);
+    assert.deepEqual(events.map(e=>e.time),[1.2]);
+  }
+});
+
+test('a moving pose cannot lend time if a competing skeleton loses a wrist',()=>{
+  const d=new Detector(), times=[];
+  for(let i=0;i<30;i++){
+    const pose=landmarks(800,350);
+    const offset=i<12?i*16:201;
+    for(const p of pose.filter(Boolean))p.x+=offset/800;
+    const poses=[pose];
+    if(i===12){
+      const other=landmarks(800,350);
+      for(const p of other.filter(Boolean))p.x+=176/800;
+      other[13].y=other[14].y=.76;
+      other[15]=null;
+      other[16].y=.88;
+      poses.push(other);
+    }
+    const accepted=fromLandmarks(poses,800,350);
+    assert.equal(accepted.length,1);
+    if(d.observe(accepted,i/10).event)times.push(i);
+  }
+  assert.deepEqual(times,[24]);
+});
+
 test('camera geometry works in pixels across landscape, portrait and mirrored frames', () => {
   for (const [w,h] of [[960,540],[540,960]]) for (const mirror of [true,false]) {
     const pose = landmarks(w,h,mirror);
