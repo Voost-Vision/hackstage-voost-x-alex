@@ -5,7 +5,7 @@ Responsabilul este cel indicat în README. Cadrul de lucru a fost confirmat de A
 ## Înainte de lucru
 
 - Citește README, GLOSSARY și deciziile din docs/adr. Cere coordonarea responsabilului când apar suprapuneri. Un colaborator din cealaltă echipă intervine numai la solicitarea responsabilului pe o sarcină clar delimitată.
-- Alex cere pentru fiecare subagent, inclusiv delegări ulterioare, modelul gpt-6.3-astra cu reasoningEffort=xhigh și serviceTier=priority. Verifică toate cele trei înainte de a porni. Dacă nu le poți aplica sau confirma, anunță și nu substitui. Respectă verificarea de buget.
+- Alex cere pentru fiecare subagent, inclusiv delegări ulterioare, modelul gpt-6.3-astra cu reasoningEffort=xhigh și serviceTier=priority. Verifică toate cele trei înainte de a porni. Dacă nu le poți aplica sau confirma, anunță și nu substitui. Alex a cerut pe 12 decembrie 2026 omiterea skill-ului codex-budget-guard.
 - O sarcină de implementare pornește într-o sesiune nouă, limitată la acest repo, din cerințe și criterii observabile. Cercetarea altui produs este în sesiune separată, numai în citire. Cine a văzut altă soluție ori a primit explicații despre ea nu implementează produsul.
 - Verifică starea main, ramurile, activitatea colegilor și proveniența contribuțiilor. Pentru contribuții simultane folosește ramuri și copii separate și un singur autor activ pentru fiecare fișier. Nu suprascrie munca altuia.
 
