@@ -1,6 +1,10 @@
 // All geometry is in pixels, including the vertical axis.
 const MAX_HISTORY = 128
 const MAX_GAP_MS = 500
+const WINDOW_SECONDS = 0.32
+const MAX_STEPS = 12
+const STEP_SECONDS = 0.08
+const AMBIGUOUS = -2
 const STILL = 0.30       // shoulder widths per second
 const MOVING = 0.65
 
@@ -38,10 +42,10 @@ function uniquePairs(rows, columns, compatible) {
     for (let j = 0; j < columns.length; j++) {
       if (!compatible(rows[i], columns[j])) continue
       used[j]++
-      matches[i] = matches[i] === -1 ? j : -2
+      matches[i] = matches[i] === -1 ? j : AMBIGUOUS
     }
   }
-  return matches.map(j => j >= 0 && used[j] === 1 ? j : -1)
+  return matches.map(j => j >= 0 && used[j] > 1 ? AMBIGUOUS : j)
 }
 
 function validGesture(g) {
@@ -79,19 +83,52 @@ function cameraShift(steps) {
   return [median(support.map(s => s.dx)), median(support.map(s => s.dy))]
 }
 
+// Sum camera-corrected travel across completed steps, including reversals.
+function recentMotion(center, prior, dx, dy, size, seconds) {
+  const recent = prior.recent ?? []
+  // Combine tiny changes at high frame rates. Only the unfinished step
+  // needs an offset. Completed steps retain just duration and path length.
+  const last = recent[0]
+  if (last?.pending && seconds < STEP_SECONDS) {
+    recent.shift()
+    dx += last.pending.dx
+    dy += last.pending.dy
+    seconds += last.seconds
+  } else if (last) {
+    last.pending = null
+  }
+  const jitter = Math.max(0.5, 0.008 * size)
+  const travel = Math.max(0, Math.hypot(dx, dy) - jitter) / size
+  const sample = { travel, seconds }
+  if (seconds < STEP_SECONDS && travel < MOVING * STEP_SECONDS) sample.pending = { dx, dy }
+  recent.unshift(sample)
+
+  let elapsed = 0, distance = 0, count = 0
+  for (const step of recent) {
+    const dt = Math.min(step.seconds, WINDOW_SECONDS - elapsed)
+    distance += step.travel * (dt / step.seconds)
+    elapsed += dt
+    count++
+    if (count === MAX_STEPS || elapsed >= WINDOW_SECONDS) break
+  }
+  recent.length = count
+  center.recent = recent
+  // React to a new jump immediately, without amplifying a very short step.
+  const interval = Math.max(seconds, Math.min(STEP_SECONDS, elapsed))
+  return Math.max(travel / interval, distance / elapsed)
+}
+
 function measure(centers, previous, seconds, people) {
   const pairs = uniquePairs(centers, previous, (a, b) => plausibleStep(a, b, seconds))
   const steps = []
   pairs.forEach((j, i) => {
     if (j < 0) return
     const a = centers[i], b = previous[j]
-    steps.push({ i, dx: a.px - b.px, dy: a.py - b.py, size: (a.span + b.span) / 2 })
+    steps.push({ i, prior: b, dx: a.px - b.px, dy: a.py - b.py, size: (a.span + b.span) / 2 })
   })
   const [panX, panY] = cameraShift(steps)
-  for (const { i, dx, dy, size } of steps) {
-    const distance = Math.hypot(dx - panX, dy - panY)
-    const jitter = Math.max(0.5, 0.008 * size)
-    people[i].motion = Math.max(0, distance - jitter) / (size * seconds)
+  for (const { i, prior, dx, dy, size } of steps) {
+    people[i].motion = recentMotion(centers[i], prior, dx - panX, dy - panY, size, seconds)
   }
 }
 
@@ -123,7 +160,7 @@ export class MotionFocus {
     const rows = landmarks.map(p => readPose(p, width, height)).filter(Boolean)
     const people = rows.map(r => r.person)
     const centers = rows.map(r => r.center)
-    // Keep only the immediately preceding shoulder geometry. No gesture or person IDs.
+    // Only this frame's shoulder geometry and bounded motion samples survive.
     if (centers.length && centers.length <= MAX_HISTORY && Number.isFinite(timeMs)) {
       const dt = timeMs - previous?.timeMs
       if (dt > 0 && dt <= MAX_GAP_MS && previous.width === width && previous.height === height) {
@@ -134,6 +171,12 @@ export class MotionFocus {
 
     const gestures = Array.isArray(active) ? active.filter(validGesture) : []
     const matches = uniquePairs(rows, gestures, sameArms)
+    // An ordinary neighbor needs no X. A contested gesture must break the window.
+    matches.forEach((j, i) => {
+      if (j !== AMBIGUOUS) return
+      centers[i].recent = undefined
+      people[i].motion = null
+    })
     const moving = centers.filter((_, i) => people[i].motion >= MOVING)
     let best = null
     matches.forEach((j, i) => {
