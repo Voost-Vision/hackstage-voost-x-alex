@@ -94,9 +94,11 @@ input[type=range]{accent-color:var(--lime);height:44px;min-width:0;flex:1;margin
 .camera-tools #devices{padding:0;gap:10px;flex:1 1 190px;min-width:0}
 .camera-tools .controls{padding:0;gap:8px;flex:1 1 auto;flex-wrap:wrap}
 .camera-tools #devices + .controls button{flex:1 0 auto}
-#recording{display:flex;align-items:center;gap:12px;flex-basis:100%}
-#recording strong{display:flex;align-items:center;gap:7px;flex:none;padding:7px 10px;border-radius:7px;background:#412326;color:#ffcbcb;font:bold 14px var(--mono)}
+#recording{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 12px;flex-basis:100%;min-width:0;overflow-wrap:anywhere}
+#recording strong{display:flex;align-items:center;justify-content:center;gap:7px;padding:7px 10px;border-radius:7px;background:#412326;color:#ffcbcb;font:bold 14px var(--mono)}
 #recording strong::before{content:"";width:9px;height:9px;border-radius:50%;background:#ff6767}
+#recordHint{margin:0;color:#e4e9e9}
+#recordHint b{color:var(--lime)}
 #markHint,#markFeedback{margin:0;font-size:13px;color:#c1cdc4}
 #markFeedback{color:var(--lime);font-weight:600}
 #play{min-width:106px}
@@ -203,7 +205,9 @@ form{margin-top:18px;gap:10px;justify-content:end;flex-wrap:wrap}
   #devices{padding:10px 10px 0}
   #transport.camera-tools{padding:10px}
   .camera-tools #devices{flex-basis:100%}
-  #recording{align-items:flex-start;gap:8px}
+  #recording{grid-template-columns:minmax(0,1fr);gap:6px}
+  #recording strong,#markX{justify-self:start}
+  #recordHint{font-size:13px}
   #markHint,#markFeedback{font-size:12px}
   #flip,#stop{padding:6px 8px}
   dialog form button{width:100%}

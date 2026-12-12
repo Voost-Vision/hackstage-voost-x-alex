@@ -31,7 +31,7 @@
       <label><input id="saveTests" type="checkbox" checked autocomplete="off" aria-describedby="saveInfo">
         <strong id="archiveLabel">Arhivare locală pornită</strong>
       </label>
-      <p id="saveInfo">La pornire salvăm pe laptop jurnalul JSON și originalul video integral, inclusiv sunetul existent, sau înregistrăm camera fără microfon până la oprire. Demo salvează doar jurnalul. Folosește probe cu acord. Debifează pentru a opri salvarea. Fișierele deja scrise rămân în Documents/VoostX-Tests.</p>
+      <p id="saveInfo">Dacă arhivarea e bifată la pornire, salvăm pe laptop jurnalul JSON și originalul video integral, inclusiv sunetul existent, sau înregistrăm camera fără microfon până la oprire. Demo salvează doar jurnalul. Folosește probe cu acord. Debifează pentru a opri salvarea. Fișierele deja scrise rămân în Documents/VoostX-Tests.</p>
       <div id="archiveStatus" role="status" aria-live="polite"></div>
     </section>
     <div class="layout">
@@ -111,16 +111,17 @@
             <span id="duration">01:00</span>
             <button id="restart" title="Reia de la început" aria-label="Reia de la început"><svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7M4 4v7h7"/></svg></button>
             <button id="flip" hidden>Schimbă camera</button>
-            <button id="markX" class="primary" aria-describedby="markHint" hidden>Am făcut X</button>
-            <button id="stop" hidden>Oprește</button>
+            <button id="stop" class="primary" hidden>Oprește</button>
           </div>
-          <div id="recording" hidden>
+          <section id="recording" aria-label="Înregistrare" hidden>
             <strong>REC <time id="recordTime">00:00</time></strong>
+            <p id="recordHint"><b>Clipul se salvează automat pe laptop.</b> La final, apasă „Oprește și salvează” și așteaptă confirmarea „Salvat”.</p>
+            <button id="markX" aria-describedby="markHint" hidden>Am făcut X</button>
             <div>
-              <p id="markHint">Apasă „Am făcut X” imediat după gest, chiar dacă nu apare niciun semnal.</p>
+              <p id="markHint">Marcaj opțional. Apasă „Am făcut X” după gest ca să notezi momentul în filmare. Butonul nu salvează clipul.</p>
               <span id="markFeedback" role="status"></span>
             </div>
-          </div>
+          </section>
         </div>
         <div class="signal" role="status"><i></i><strong id="state">Pregătit</strong><span id="quality"></span></div>
         <div id="motionPanel" hidden>
