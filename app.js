@@ -1,6 +1,6 @@
 import { drawScene } from './scene.js';
 import { Detector, holdSeconds } from './detector.js';
-import { makeCameraModel } from './vision.js';
+import { PoseControl } from './vision.js';
 import { HandOverlay } from './hands.js';
 import { liveGuidance, RecentAnalysis } from './guidance.js';
 import { Cadence } from './cadence.js';
@@ -94,6 +94,7 @@ function monitor() {
   const sourceFrame = document.createElement('canvas');
   const raw = sourceFrame.getContext('2d', {willReadFrequently:true});
   const analysis = new AnalysisResolution(), analysisMode = byId('analysisMode');
+  const pose = new PoseControl(byId('poseMode'), byId('poseStatus'));
   const input = document.createElement('canvas').getContext('2d');
   analysisMode.value = 'auto';
   const clarity = byId('clarity'), original = byId('liveOriginal'), live = new LiveClarity();
@@ -134,7 +135,7 @@ function monitor() {
   }
   archive.hidden = !local;
   saveTests.checked = local;
-  let session, detector, mode, reviewing, model, url, selectedFile, run;
+  let session, detector, mode, reviewing, url, selectedFile, run;
   let phase, raf, generation = 0, lastSample, lastMediaTime, lastFresh, recordTimer;
   let adjusting = false;
   const framing = new Framing(previous => {
@@ -435,6 +436,7 @@ function monitor() {
 
   function controls(next) {
     phase = next;
+    pose.setState(phase);
     if (phase!=='playing') clearFeedback();
     trackingControls();
     const camera = mode === 'camera', running = phase === 'playing', busy = phase === 'loading';
@@ -627,7 +629,7 @@ function monitor() {
             hands.sample(raw, data => checkHands(sample, data));
             const started = performance.now();
             const pixels = analysisFrame(video, analysis.crop, analysis.size, input);
-            const {poses, people, landmarks} = model.run(pixels, frame / 1000, canvas);
+            const {poses, people, landmarks} = pose.run(pixels, frame / 1000, canvas);
             const result = detector.observe(poses, frame / 1000);
             if (mode==='camera' && run?.recording) recent.observe(run.recordingMs,landmarks,result);
             sample.landmarks = landmarks;
@@ -685,8 +687,7 @@ function monitor() {
       for (const track of video.srcObject.getTracks()) track.stop();
       video.srcObject = null;
     }
-    model?.close();
-    model = null;
+    pose.close();
   }
 
   function reset(source, file, reason='source-change') {
@@ -705,11 +706,11 @@ function monitor() {
       url = null;
     }
     mode = source;
-    byId('analysisBar').hidden = mode === 'demo';
+    byId('poseBar').hidden = byId('analysisBar').hidden = mode === 'demo';
     // Keep recording actions above the preview and in keyboard order on laptop.
     if (local) {
       transport.classList.toggle('camera-tools',mode==='camera');
-      if (mode==='camera') transport.parentElement.prepend(transport);
+      if (mode==='camera') byId('poseBar').after(transport);
       else byId('framing').after(transport);
     }
     selectedFile = mode==='video' ? file ?? selectedFile : undefined;
@@ -845,12 +846,11 @@ function monitor() {
           return;
         }
       }
-      if (!model) {
+      if (!pose.model) {
         notice('Se încarcă modelul local…');
         try {
-          const loaded = await makeCameraModel();
-          if (token !== generation) { loaded.close(); return; }
-          model = loaded;
+          await pose.load(() => token === generation);
+          if (token !== generation) return;
         } catch {
           if (token === generation) fail('Modelul local nu poate fi încărcat. Verifică instalarea sau folosește simularea.');
           return;

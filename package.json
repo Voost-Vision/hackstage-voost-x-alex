@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "setup": "node setup.js",
+    "setup:heavy": "node setup.js --heavy",
     "start": "node server.js",
     "test": "node --test test/*.test.js",
     "train": "node train.js",

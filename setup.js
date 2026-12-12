@@ -1,9 +1,10 @@
 // Download the pinned public upstream models separately from the private source.
 import {createHash} from 'node:crypto';
 import {readFile,writeFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
 const sha=data=>createHash('sha256').update(data).digest('hex');
 
-async function install(name,file,path,expected) {
+export async function install(name,file,path,expected) {
   const target=new URL(file,import.meta.url);
   try {
     if(sha(await readFile(target))!==expected)throw Error(name+' · Model diferit. Păstrează-l separat înainte de instalare.');
@@ -20,7 +21,15 @@ async function install(name,file,path,expected) {
   }
 }
 
-await install('Pose Landmarker Lite','pose.task','pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
-  '59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a');
-await install('Gesture Recognizer','gesture_recognizer.task','gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task',
-  '97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482');
+export async function setup(heavy, add=install) {
+  if(heavy) return add('Pose Landmarker Heavy','pose-heavy.task','pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task',
+    '64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b');
+  await add('Pose Landmarker Lite','pose.task','pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+    '59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a');
+  await add('Gesture Recognizer','gesture_recognizer.task','gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task',
+    '97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482');
+}
+
+if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
+  await setup(process.argv.includes('--heavy'));
+}

@@ -35,6 +35,14 @@
     </section>
     <div class="layout">
       <section class="monitor" aria-label="Monitor">
+        <div id="poseBar" hidden>
+          <label for="poseMode">Model de postură</label>
+          <select id="poseMode" autocomplete="off" aria-describedby="poseStatus">
+            <option value="lite" selected>Lite CPU</option>
+            <option value="heavy">Heavy GPU · experimental</option>
+          </select>
+          <span id="poseStatus" role="status"></span>
+        </div>
         <div class="overlay"><span id="source">SCENA NORD · SIMULARE</span><time id="clock">00:00</time></div>
         <div class="screen">
           <video id="video" playsinline muted></video>
