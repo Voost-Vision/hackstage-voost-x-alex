@@ -173,7 +173,8 @@ function monitor() {
   archive.hidden = !local;
   saveTests.checked = local;
   let session, detector, mode, reviewing, url, selectedFile, run;
-  let phase, raf, generation = 0, lastSample, lastMediaTime, lastFresh, recordTimer;
+  let phase, raf, generation = 0, lastSample, lastFresh, recordTimer;
+  let frameWatch, lastVideoFrame;
   let adjusting = false;
   const framing = new Framing(previous => {
     // A held gesture must start over even when its new position looks identical.
@@ -631,6 +632,38 @@ function monitor() {
     }
   }
 
+  // Keep the animation loop alive for gap reporting even when video stalls.
+  // Only the most recently presented frame can still be sampled from video.
+  function watchVideoFrames() {
+    if (typeof video.requestVideoFrameCallback !== 'function') return;
+    const watch = {};
+    frameWatch = watch;
+    function presented(_, metadata) {
+      if (frameWatch !== watch) return; // A late callback from before pause or reset.
+      watch.latest = metadata;
+      watch.id = video.requestVideoFrameCallback(presented);
+    }
+    watch.id = video.requestVideoFrameCallback(presented);
+  }
+
+  function takeVideoFrame() {
+    const frame = frameWatch ? frameWatch.latest : {mediaTime:video.currentTime};
+    if (frameWatch) frameWatch.latest = null;
+    if (!Number.isFinite(frame?.mediaTime) || frame.mediaTime === lastVideoFrame?.mediaTime) return;
+    if (frame.presentedFrames != null && frame.presentedFrames === lastVideoFrame?.presentedFrames) return;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    lastVideoFrame = frame;
+    return frame;
+  }
+
+  function stopPlayback() {
+    cancelAnimationFrame(raf);
+    const watch = frameWatch;
+    frameWatch = null;
+    if (watch) video.cancelVideoFrameCallback?.(watch.id);
+    video.pause();
+  }
+
   function tick() {
     if (phase !== 'playing') return;
     const time = session.elapsed();
@@ -639,22 +672,22 @@ function monitor() {
       return;
     }
     if (time - lastSample >= (mode === 'demo' ? 1000 / 30 : 1000 / 15)) {
-      lastSample = time;
       try {
+        const current = mode !== 'demo' && takeVideoFrame();
         if (mode === 'demo') {
+          lastSample = time;
           drawScene(raw, time / 1000);
           const result = detector.step(raw.getImageData(0, 0, sourceFrame.width, sourceFrame.height), time / 1000);
           displayFrame();
           observe(result, time);
           updateTime(time);
-        } else if (video.readyState >= 2 && video.videoWidth && video.videoHeight && video.currentTime !== lastMediaTime) {
-          lastMediaTime = video.currentTime;
-          lastFresh = time;
+        } else if (current) {
+          lastSample = lastFresh = time;
           if (mode==='camera' && markX.disabled) {
             markX.disabled = false;
             markFeedback.textContent = 'Imagine reluată · proba a avut o întrerupere';
           }
-          const frame = mode === 'video' ? Math.round(lastMediaTime * 1000) : time;
+          const frame = mode === 'video' ? Math.round(current.mediaTime * 1000) : time;
           renderVideo();
           if (!adjusting) {
             const sample = {frame};
@@ -685,6 +718,7 @@ function monitor() {
           }
           updateTime(frame);
         } else if (time - lastFresh > 900) {
+          lastSample = time;
           clearFeedback();
           if (mode==='camera' && !markX.disabled) {
             session.frameGap = true;
@@ -714,8 +748,7 @@ function monitor() {
     generation++;
     adjusting = false;
     showCameraZoom(null);
-    cancelAnimationFrame(raf);
-    video.pause();
+    stopPlayback();
     if (video.srcObject) {
       for (const track of video.srcObject.getTracks()) track.stop();
       video.srcObject = null;
@@ -749,7 +782,8 @@ function monitor() {
     selectedFile = mode==='video' ? file ?? selectedFile : undefined;
     session = new Session(mode);
     detector = new Detector();
-    lastSample = lastMediaTime = -Infinity;
+    lastSample = -Infinity;
+    lastVideoFrame = null;
     lastFresh = 0;
     reviewing = null;
     byId('enhanceSignal').onclick = null;
@@ -803,8 +837,7 @@ function monitor() {
       run.report.interruptions.push({reason,at_ms:session.elapsed()});
       run.checkpoint();
     }
-    cancelAnimationFrame(raf);
-    video.pause();
+    stopPlayback();
     controls('paused');
     indicate('Pauză', 'Analiză suspendată');
   }
@@ -890,6 +923,7 @@ function monitor() {
         }
       }
       try {
+        watchVideoFrames();
         await video.play();
       } catch {
         if (token === generation) fail('Redare indisponibilă. Verifică sursa și formatul video.');
