@@ -7,6 +7,7 @@ const base=fileURLToPath(new URL('.',import.meta.url));
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.task':'application/octet-stream','.wasm':'application/wasm'};
 const files=new Set(['index.html','app.js','style.css','scene.js','detector.js','geometry.js','classifier.js','vision.js','pose.task',
   'pose-heavy.task','hands.js','hands-worker.js','gesture_recognizer.task',
+  'motion.js','motion-map.js','motion-map.css',
   'guidance.js','cadence.js','cross-review.js','hand-evidence.js','sleeve-review.js','visual-cross.js',
   'zoom.js','clarity.js','detail.js','detail-model.js','detail-worker.js','detail-weights.js','archive.js']);
 const port=Number(process.env.PORT||8796);

@@ -7,6 +7,7 @@
   <title>Voost X · Monitorizare gesturi</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="motion-map.css">
 </head>
 <body>
   <header><div class="wrap bar">
@@ -122,6 +123,11 @@
           </div>
         </div>
         <div class="signal" role="status"><i></i><strong id="state">Pregătit</strong><span id="quality"></span></div>
+        <div id="motionPanel" hidden>
+          <label><input id="motionEnabled" type="checkbox" checked autocomplete="off" aria-controls="motionMap">Hartă de mișcare</label>
+          <span id="motionError" role="status"></span>
+          <div id="motionMap"></div>
+        </div>
       </section>
       <aside>
         <div class="side-head"><h2>De verificat</h2><b id="count" aria-live="polite">0</b></div>

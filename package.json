@@ -7,7 +7,7 @@
     "setup": "node setup.js",
     "setup:heavy": "node setup.js --heavy",
     "start": "node server.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js test/*.test.mjs",
     "train": "node train.js",
     "train:detail": "node train-detail.js"
   },

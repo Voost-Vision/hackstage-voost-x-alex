@@ -117,7 +117,44 @@ function monitor() {
   const episodes=new ReviewEpisodes(), recent=new RecentAnalysis();
   const guideBar = byId('guideBar'), rate = byId('cadence');
   const suggestions = byId('suggestions'), possible = byId('possible');
+  const motionEnabled = byId('motionEnabled'), motionHost = byId('motionMap');
+  let motionFocus, motionMap;
+  motionEnabled.checked = true;
+
+  // The optional display can fail to load or draw without stopping the monitor.
+  function motionUnavailable() {
+    motionFocus = motionMap = null;
+    motionEnabled.checked = false;
+    motionEnabled.disabled = true;
+    motionHost.replaceChildren();
+    byId('motionError').textContent = 'Hartă indisponibilă. Analiza X rămâne disponibilă.';
+  }
+  Promise.all([import('./motion.js'), import('./motion-map.js')]).then(([{MotionFocus}, {MotionMap}]) => {
+    motionFocus = new MotionFocus();
+    motionMap = new MotionMap(motionHost);
+  }).catch(motionUnavailable);
+
+  function clearMotion() {
+    try {
+      motionFocus?.reset();
+      motionMap?.clear();
+    } catch { motionUnavailable(); }
+  }
+  motionEnabled.onchange = () => {
+    motionHost.hidden = !motionEnabled.checked;
+    clearMotion();
+  };
+  function displayMotion(landmarks, result, frameInMs) {
+    if (!motionEnabled.checked || !motionMap) return;
+    try {
+      const data = motionFocus.observe(landmarks, result.active, canvas.width, canvas.height, frameInMs);
+      if (!data.people.length) return clearMotion();
+      motionMap.draw(data, sourceFrame);
+    } catch { motionUnavailable(); }
+  }
+
   function clearFeedback() {
+    clearMotion();
     cadence.reset();
     episodes.reset();
     secondary.reset();
@@ -144,6 +181,7 @@ function monitor() {
     detail.clear();
     hands.clear();
     if (phase==='playing' && previous) {
+      clearMotion();
       secondary.reset();
       sleeves.reset();
       episodes.reset();
@@ -381,6 +419,7 @@ function monitor() {
     if (adjusting || !cameraZoom(track)) return;
     const token = generation, requested = deviceZoom.valueAsNumber;
     adjusting = deviceZoom.disabled = true;
+    clearMotion();
     trackingControls();
     byId('cameraFactor').textContent = '…';
     indicate('Ajustare cameră', 'Analiză suspendată');
@@ -649,6 +688,7 @@ function monitor() {
             observe(result, frame, time, result.visible < people);
             hands.showPose(landmarks, canvas);
             if (analysis.record(elapsed)) showAnalysis();
+            displayMotion(landmarks, result, frame);
           }
           updateTime(frame);
         } else if (time - lastFresh > 900) {
@@ -706,7 +746,7 @@ function monitor() {
       url = null;
     }
     mode = source;
-    byId('poseBar').hidden = byId('analysisBar').hidden = mode === 'demo';
+    byId('motionPanel').hidden = byId('poseBar').hidden = byId('analysisBar').hidden = mode === 'demo';
     // Keep recording actions above the preview and in keyboard order on laptop.
     if (local) {
       transport.classList.toggle('camera-tools',mode==='camera');
