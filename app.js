@@ -249,18 +249,11 @@ function monitor() {
   function beginArchive() {
     if (!local || !saveTests.checked) return;
     byId('archiveLabel').textContent = 'Arhivare locală pornită';
-    const current = session, source = labels[mode], list = byId('archiveStatus');
-    const entry = document.createElement('div');
-    list.prepend(entry);
+    const current = session, notice = ArchiveRun.notice(byId('archiveStatus'),labels[mode]);
     run = new ArchiveRun({source:mode,file:selectedFile,settings:configuration(),elapsed:()=>current.elapsed(),
       notify(state,text,id,bytes) {
-        entry.dataset.state = state;
-        entry.textContent = source+' · '+(state==='failed'?'Salvare eșuată · ':'')+text+
-          (id?' · '+id.slice(-8):'')+(bytes?' · '+bytes.toLocaleString('ro-RO')+' octeți':'');
+        notice(state,text,id,bytes);
         if (state==='failed' && current===session) recordingControls();
-        for (const previous of [...list.children].slice(3)) {
-          if (previous.dataset.state!=='pending') previous.remove();
-        }
       }});
   }
 

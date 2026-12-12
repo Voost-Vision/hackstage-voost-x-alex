@@ -37,9 +37,65 @@ function recordingType() {
   } catch { return undefined; }
 }
 
+function allowDismiss(row) {
+  const button = row.ownerDocument.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Închide avertismentul';
+  button.ariaLabel = button.textContent+' · '+row.textContent;
+  button.onclick = () => row.remove();
+  row.append(button);
+}
+
+function updateSummary(list,state,delta) {
+  let row = [...list.children].find(item=>item.dataset.summary===state);
+  if (!row) {
+    row = list.ownerDocument.createElement('div');
+    row.dataset.summary = row.dataset.state = state;
+    row.textContent = state==='failed'?'Salvări eșuate anterior':'Salvări anterioare în așteptare';
+    row.append(list.ownerDocument.createElement('span'));
+    if (state==='failed') allowDismiss(row);
+    list.append(row);
+  }
+  const count = Number(row.dataset.count || 0)+delta;
+  if (!count) return row.remove();
+  row.dataset.count = String(count);
+  row.children[0].textContent = ' · '+count;
+}
+
+function trimNotices(list) {
+  let recent = 0, failures = 0;
+  for (const row of [...list.children]) {
+    const {state,summary} = row.dataset;
+    if (summary) continue;
+    const keep = state==='failed' ? ++failures<=4 : ++recent<=3;
+    if (keep) continue;
+    row.remove();
+    if (state!=='saved') updateSummary(list,state,1);
+  }
+}
+
 // Each run owns its queue, recorder and clock, even after the UI changes
 // source. At most one media slice is sent at a time, interleaved with JSON.
 export class ArchiveRun {
+  static notice(list,source) {
+    const row = list.ownerDocument.createElement('div');
+    return (state,text,id,bytes) => {
+      const previous = row.dataset.state;
+      if (previous==='failed') return;
+      row.dataset.state = state;
+      if (previous==='pending' && !row.parentNode) {
+        if (state==='pending') return;
+        updateSummary(list,'pending',-1);
+        // A late failure needs a visible row even after the run was grouped.
+        if (state==='saved') return;
+      }
+      row.textContent = source+' · '+(state==='failed'?'Salvare eșuată · ':'')+text+
+        (id?' · '+id.slice(-8):'')+(bytes?' · '+bytes.toLocaleString('ro-RO')+' octeți':'');
+      if (state==='failed') allowDismiss(row);
+      if (!row.parentNode || state==='failed') list.prepend(row);
+      if (previous!==state) trimNotices(list);
+    };
+  }
   constructor({source, file, settings, elapsed, notify, request = post}) {
     this.request = request;
     this.elapsed = elapsed;
@@ -181,7 +237,12 @@ export class ArchiveRun {
     event.reviewed_at = stamp();
     if (this.closing) {
       this.notify('pending','Se salvează verdictul…',this.id,this.bytes);
-      return this.done.then(()=>this.write(true));
+      this.verdictPending = true;
+      if (this.finalSaved) {
+        this.finalSaved = false;
+        this.done = this.write(true);
+      }
+      return this.done;
     }
     return this.checkpoint();
   }
@@ -211,11 +272,20 @@ export class ArchiveRun {
         this.journalDelayed = false;
         return;
       }
-      const result = await this.request('/'+this.id+'/finish',body);
-      if (result.archive !== 'saved' || result.id !== this.id || result.bytes !== this.bytes) {
-        this.failed('Arhivă incompletă');
-        return;
-      }
+      // The request serializes the report before awaiting the response. A
+      // verdict received meanwhile must be included in a new confirmed write.
+      let result;
+      do {
+        this.verdictPending = false;
+        result = await this.request('/'+this.id+'/finish',body);
+        if (this.report.archive_error) return;
+        if (result.archive!=='saved' || result.id!==this.id || result.bytes!==this.bytes ||
+            result.status!==this.report.status) {
+          this.failed('Arhivă incompletă');
+          return;
+        }
+      } while (this.verdictPending);
+      this.finalSaved = true;
       const saved = result.status==='complete' ? 'Salvat · complet' : 'Salvat · întrerupt';
       const count = this.report.manual_marks?.length;
       const marks = count ? ' · '+count+(count===1?' marcaj X manual':' marcaje X manuale') : '';
