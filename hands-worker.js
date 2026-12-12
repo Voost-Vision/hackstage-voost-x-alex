@@ -16,7 +16,7 @@ async function start() {
       const {landmarks, gestures, handedness} = model.recognizeForVideo(new ImageData(pixels, width), timestamp);
       if (review && landmarks.length===2) {
         self.postMessage({time, landmarks, gestures, handedness, pixels, width}, [pixels.buffer]);
-      } else self.postMessage({time, landmarks, gestures});
+      } else self.postMessage({time, landmarks, gestures, handedness});
     } catch {
       self.postMessage({failed:true});
     }

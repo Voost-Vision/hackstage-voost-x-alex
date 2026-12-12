@@ -25,15 +25,111 @@ export function armChains(poses, {width, height}) {
 
 export function handViews({landmarks, gestures}) {
   const hands = [];
+  if (!Array.isArray(landmarks)) return hands;
   for (const [i,points] of landmarks.slice(0,2).entries()) {
-    if (points.length !== 21 || !inside(points[9]) ||
-        !points.every(p => Number.isFinite(p?.x) && Number.isFinite(p?.y))) continue;
+    if (!Array.isArray(points) || points.length !== 21 || !inside(points[9]) ||
+        !Array.from(points).every(p => Number.isFinite(p?.x) && Number.isFinite(p?.y))) continue;
     const top = gestures?.[i]?.[0];
     const category = top?.score >= .65 ? top.categoryName : '';
     const label = category === 'Closed_Fist' ? 'Pumn' : category === 'Open_Palm' ? 'Palmă deschisă' : 'Mână';
     hands.push({points, label});
   }
   return hands;
+}
+
+const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+
+// Snapshot the measured joints in pixels. Even an incomplete second pose
+// can dispute a wrist, and Pose may reuse its landmarks before the reply.
+function poseFrame(poses, {width,height}) {
+  const pixel = p => ({x:p.x*width,y:p.y*height});
+  function joint(p) {
+    const presence = p?.presence ?? 1;
+    if (!inside(p) || !Number.isFinite(p.visibility) || !Number.isFinite(presence) ||
+        p.visibility>1 || presence>1 || Math.min(p.visibility,presence)<.35) return null;
+    return {...pixel(p),strong:credible(p)};
+  }
+  const arms = [];
+  for (const [body,pose] of poses.entries()) for (const side of [0,1]) {
+    const [shoulder,other,elbow,wrist] = [11+side,12-side,13+side,15+side].map(i=>joint(pose?.[i]));
+    const span=shoulder?.strong && other?.strong ? distance(shoulder,other) : null;
+    arms.push({body,side,shoulder,span,elbow,wrist});
+  }
+  const markerOnly=poses.length===1 && !Array.isArray(poses[0]) &&
+    arms.some(a=>a.shoulder?.strong && a.elbow?.strong && a.wrist?.strong);
+  return {arms,pixel,markerOnly};
+}
+
+// A fist can hide every fingertip. Measure the palm from the wrist to
+// the four ordered knuckles instead of requiring extended fingers.
+function palm(points,pixel) {
+  if (!inside(points[0])) return;
+  const projected=points.map(pixel), root=projected[0];
+  const bases=[5,9,13,17].map(i=>projected[i]);
+  const dx=bases.reduce((v,p)=>v+p.x-root.x,0)/4;
+  const dy=bases.reduce((v,p)=>v+p.y-root.y,0)/4;
+  const length=Math.hypot(dx,dy), width=distance(bases[0],bases[3]);
+  if (length<4 || width<.16*length || width>1.9*length) return;
+  // The knuckles must span an area with the wrist, not a single line.
+  const across=bases.map(p=>((p.x-root.x)*dy-(p.y-root.y)*dx)/length);
+  const spread=across[3]-across[0];
+  if (Math.abs(spread)<.3*width) return;
+  for (let i=1;i<4;i++) {
+    if ((across[i]-across[i-1])/spread<.04 || distance(bases[i],bases[i-1])>.7*width) return;
+  }
+  if (projected.some(p=>distance(p,root)>3*length)) return;
+  return {root,dx,dy,length};
+}
+
+function supports({side,shoulder,span,elbow,wrist}, {root,dx,dy,length}, handedness) {
+  if (!elbow || !wrist) return false;
+  const forearm=distance(elbow,wrist), error=distance(root,wrist);
+  if (length<.1*forearm || length>.9*forearm) return false;
+  if (error>Math.min(.3*forearm,.8*length)) return false;
+  // With a cropped shoulder, corroborate one uncertain joint by side.
+  if (!elbow.strong || !wrist.strong) {
+    if (error>.45*length) return false;
+    const sideMatches=Number.isFinite(handedness?.score) && handedness.score>=.8 &&
+      handedness.score<=1 && handedness.categoryName===(side ? 'Right' : 'Left');
+    if (!shoulder?.strong && (!sideMatches || (!elbow.strong && !wrist.strong))) return false;
+  }
+  if (shoulder?.strong) {
+    const upper=distance(shoulder,elbow);
+    if (Math.min(upper,forearm)<.1*Math.max(upper,forearm)) return false;
+    if (span!==null && (Math.max(upper,forearm)>1.5*span || length>.5*span)) return false;
+  }
+  return (wrist.x-elbow.x)*dx+(wrist.y-elbow.y)*dy >= -.1*length*forearm;
+}
+
+function owner(shape,arms,handedness) {
+  if (!shape) return;
+  const candidates=arms.filter(arm=>supports(arm,shape,handedness));
+  if (candidates.length!==1) return;
+  const [arm]=candidates;
+  const margin=.1*(arm.span ?? distance(arm.elbow,arm.wrist));
+  const error=distance(shape.root,arm.wrist);
+  for (const other of arms) {
+    if (other===arm) continue;
+    if (other.wrist && distance(shape.root,other.wrist)<=error+.35*shape.length) return;
+    if (other.body===arm.body) continue;
+    if (other.elbow && distance(arm.elbow,other.elbow)<margin) return;
+    if (arm.shoulder && other.shoulder && distance(arm.shoulder,other.shoulder)<margin) return;
+  }
+  return arm;
+}
+
+function liveHands(data, frame) {
+  const hands = handViews(data);
+  // Preserve standalone drawing with plain arm markers and no model
+  // metadata. Pose supplies landmark arrays (including an empty result),
+  // and the live worker always returns handedness, even for one hand.
+  if (!frame || (frame.markerOnly && !('handedness' in data))) return hands;
+  const {arms,pixel} = frame;
+  const owners=hands.map(({points})=>{
+    const handedness=data.handedness?.[data.landmarks.indexOf(points)]?.[0];
+    return owner(palm(points,pixel),arms,handedness);
+  });
+  return hands.filter((_,i)=>owners[i] && owners[i]!==owners[1-i]);
 }
 
 const fingers = [[0,1,2,3,4], [0,5,6,7,8], [5,9,10,11,12], [9,13,14,15,16], [13,17,18,19,20], [17,0]];
@@ -150,7 +246,6 @@ export class HandOverlay {
     // A previous crop can still be in flight. Drop its reply, but keep the
     // worker busy until it arrives so that frames can never queue up.
     this.pending = null;
-    this.onSample = null;
     this.arms = [];
     this.hands = [];
     clearTimeout(this.expiry);
@@ -158,7 +253,7 @@ export class HandOverlay {
   }
 
   close() {
-    this.onSample = null;
+    this.pending = null;
     clearTimeout(this.timeout);
     this.worker?.terminate();
     this.worker = null;
@@ -185,15 +280,14 @@ export class HandOverlay {
         clearTimeout(this.timeout);
         this.ready = this.loaded = true;
         if (data.ready) return this.paint();
-        const time = this.pending;
-        const callback = this.onSample;
-        this.onSample = null;
+        if (!this.pending) return;
+        const {time,callback,pose} = this.pending;
         this.pending = null;
-        if (time === null) return;
         const remaining = 180 - (performance.now() - time);
         clearTimeout(this.expiry);
         this.freshUntil = time + 180;
-        this.hands = remaining > 0 ? handViews(data) : [];
+        const current = data.time === time || (data.time === undefined && !pose && !callback);
+        this.hands = current && remaining > 0 ? liveHands(data,pose) : [];
         // A delayed reply may still review its own unmodified frame.
         // Never paint stale fingers onto the current monitor.
         const pairedFrame = data.pixels && data.landmarks?.length===2 && remaining>=-270;
@@ -210,18 +304,22 @@ export class HandOverlay {
   sample(raw, callback) {
     if (this.state !== 'live' || !this.ready) return;
     this.ready = false;
-    this.pending = performance.now();
-    this.onSample = callback;
+    const time = performance.now();
+    this.pending = {time,callback};
     try {
       const {width,height} = raw.canvas;
       const pixels = raw.getImageData(0,0,width,height).data;
-      this.worker.postMessage({pixels,width,time:this.pending,review:!!callback}, [pixels.buffer]);
+      this.worker.postMessage({pixels,width,time,review:!!callback}, [pixels.buffer]);
       this.timeout = setTimeout(() => this.unavailable(), 3000);
     } catch { this.unavailable(); }
   }
 
   showPose(landmarks, monitor, bodyVisible = false) {
     if (this.state !== 'live') return;
+    // sample() and showPose() run synchronously. A busy worker skips
+    // subsequent samples, so later poses must not replace the first one.
+    if (this.pending) this.pending.pose ??= poseFrame(landmarks,monitor);
+    if (!landmarks.length) this.hands = [];
     const canvas = this.ctx.canvas;
     if (canvas.width !== monitor.width) canvas.width = monitor.width;
     if (canvas.height !== monitor.height) canvas.height = monitor.height;

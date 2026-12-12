@@ -122,6 +122,22 @@ function supportsEstimate(body,arms,read) {
 // Callers still see just the independent poses, even for an empty result.
 const frameEstimates = new WeakMap();
 
+// Scope the camera profile to the synchronous Pose read and its fallbacks.
+// Restore it before evaluating manual hints, which also use fromLandmarks.
+const classic = {joint:.62,covered:.78,fist:.85};
+const sensitive = {joint:.50,covered:.50,fist:.50,score:.50};
+let profile = classic;
+export function enableSensitiveCamera() {
+  const previous = profile;
+  profile = sensitive;
+  return () => { profile = previous; };
+}
+
+// Keep the score gate with the measured arms through foreground recovery
+// and tracking. Synthetic markers and independent hints retain the trained gate.
+const cameraArms = new WeakSet();
+const scoreThreshold = arms => cameraArms.has(arms) ? sensitive.score : threshold;
+
 export function fromLandmarks(landmarks,w,h) {
   const poses = [];
   for (const pose of landmarks) {
@@ -131,14 +147,15 @@ export function fromLandmarks(landmarks,w,h) {
           !(p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1)) return null;
       return [p.x*w,p.y*h];
     }
-    const body = bodyAnchor([read(11,.78),read(12,.78)]);
+    const body = bodyAnchor([read(11,profile.covered),read(12,profile.covered)]);
     const measured = face(read);
     const visible = measured && (!body || (
       distance(measured.crown,body.crown)<.3*body.span &&
       body.span>=.6*measured.span && body.span<=1.65*measured.span));
-    const confidence = visible ? .62 : .78;
+    const confidence = visible ? profile.joint : profile.covered;
     const shoulders = [read(11,confidence),read(12,confidence)];
     const arms = [13,14,15,16].map(i => read(i,confidence));
+    if (profile===sensitive) cameraArms.add(arms);
     const head = visible ? measured : (supportsEstimate(body,arms,read) ? body : null);
     const hips = [read(23,.8),read(24,.8)];
     const hands = [0,1].map(side => {
@@ -148,8 +165,9 @@ export function fromLandmarks(landmarks,w,h) {
       return handCluster(tips,body?.span ?? head?.span ?? Infinity);
     });
     // Keep even unusable poses for conflict checks before filtering.
-    poses.push({...head,shoulders,arms,hips,hands,multiple:landmarks.length>1,claims:[13,14,15,16].map(i => read(i)),
-      shoulderClaims:[read(11),read(12)]});
+    poses.push({...head,shoulders,arms,hips,hands,multiple:landmarks.length>1,
+      claims:[13,14,15,16].map(i => read(i,profile.joint)),
+      shoulderClaims:[read(11,profile.joint),read(12,profile.joint)]});
   }
   const accepted = independentPoses(poses);
   if (accepted.length!==poses.length) frameEstimates.set(accepted,poses);
@@ -206,7 +224,7 @@ function support(pose,side,pixel,span) {
 export function closePose(landmarks,w,h,diagnostic={}) {
   if (!singlePose(landmarks,w,h)) return null;
   const [pose]=landmarks, pixel=p=>[p.x*w,p.y*h];
-  if (quality(pose[11])<.78 || quality(pose[12])<.78) return null;
+  if (quality(pose[11])<profile.covered || quality(pose[12])<profile.covered) return null;
   const body=bodyAnchor([pixel(pose[11]),pixel(pose[12])]);
   // Keep the detector's 46 px minimum and exclude distant poses even on
   // high-resolution inputs. Scale against the short side in either orientation.
@@ -220,7 +238,8 @@ export function closePose(landmarks,w,h,diagnostic={}) {
   const supported=pose.slice();
   for (const i of [13,14,15,16]) {
     const p=pose[i];
-    supported[i]={...p,visibility:Math.max(p.visibility,.78),presence:Math.max(p.presence ?? 1,.78)};
+    supported[i]={...p,visibility:Math.max(p.visibility,profile.covered),
+      presence:Math.max(p.presence ?? 1,profile.covered)};
   }
   const [measured]=fromLandmarks([supported],w,h);
   if (!measured) return null;
@@ -259,7 +278,7 @@ export function fistAxis(landmarks,w,h,diagnostic={}) {
   if (!singlePose(landmarks,w,h) || diagnostic?.foreground===false || diagnostic?.conflict) return null;
   const [p]=landmarks;
   const read=(i,min)=>quality(p[i])>=min ? [p[i].x*w,p[i].y*h] : null;
-  const shoulders=[read(11,.85),read(12,.85)];
+  const shoulders=[read(11,profile.fist),read(12,profile.fist)];
   const body=bodyAnchor(shoulders);
   if (!body || body.span<Math.max(46,.18*Math.min(w,h)) || body.crown[1]<=0) return null;
   const s=body.span;
@@ -308,11 +327,115 @@ export function fistAxis(landmarks,w,h,diagnostic={}) {
   // intersection, angle, rise, height, symmetry and joint positions intact.
   vector[2]=Math.min(1,l-r);
   vector[10]=Math.min(1,2*Math.min(l,-r));
-  return score(vector,weights)>=threshold ? {pose,vector} : null;
+  if (profile===sensitive) cameraArms.add(arms);
+  return score(vector,weights)>=scoreThreshold(arms) ? {pose,vector} : null;
 }
 
-function qualifies(f) {
-  return f?.candidate && score(f.vector,weights)>=threshold;
+// One measured X in a single sector. The caller owns mode and timing.
+export function duoAxis(landmarks,w,h,diagnostic={}) {
+  if (!singlePose(landmarks,w,h) || diagnostic?.conflict || diagnostic?.multiple ||
+      diagnostic?.ambiguous || diagnostic?.foreground===false) return null;
+  const [p]=landmarks;
+  const read=i=>quality(p[i])>=sensitive.joint ? [p[i].x*w,p[i].y*h] : null;
+  const shoulders=[11,12].map(read), arms=[13,14,15,16].map(read);
+  if (!shoulders.every(Boolean) || !arms.every(Boolean)) return null;
+  const s=distance(...shoulders);
+  if (!Number.isFinite(s) || s<46) return null;
+
+  // Locate the head independently of the shoulder midpoint. A nose alone
+  // is usable in profile. A covered nose needs a bilateral measurement.
+  const pair=(i,j)=>{
+    const a=read(i), b=read(j);
+    return a && b && distance(a,b)>0 ? midpoint(a,b) : null;
+  };
+  const eyes=pair(2,5), ears=pair(7,8), nose=read(0);
+  const head=eyes ?? nose ?? ears;
+  if (!head || [nose,ears].some(q=>q && distance(q,head)>.40*s)) return null;
+
+  // Both parameters are computed on the actual forearms, before using
+  // any palm evidence. Endpoint contact and extension-only Xs fail.
+  const [a,b,u,v]=arms;
+  const x=sub(u,a), y=sub(v,b), z=sub(b,a);
+  const nx=Math.hypot(...x), ny=Math.hypot(...y), d=det(x,y);
+  if (!d || Math.min(nx,ny)<.32*s || Math.max(nx,ny)>2.4*s) return null;
+  const t=det(z,y)/d, k=det(z,x)/d;
+  const interior=Math.min(t,k,1-t,1-k), angle=Math.abs(d)/(nx*ny);
+  const ratio=Math.min(nx,ny)/Math.max(nx,ny);
+  if (interior<=1e-9 || angle<=.52 || ratio<.40) return null;
+  const cross=[a[0]+t*x[0],a[1]+t*x[1]];
+
+  // The bisector follows a leaning X. It need not be perpendicular to
+  // the shoulders. Orient the transverse axis from shoulder 11 to 12.
+  const sum=[x[0]/nx+y[0]/ny,x[1]/nx+y[1]/ny];
+  const length=Math.hypot(...sum);
+  if (-sum[1]<.70*length) return null;
+  const up=sum.map(n=>n/length);
+  const sign=Math.sign(shoulders[1][0]-shoulders[0][0]);
+  const side=[-sign*up[1],sign*up[0]];
+  // The bisector by itself could turn a horizontal forearm and a raised
+  // phone into two diagonals. Check against the image or measured roll.
+  const diagonal=([dx,dy])=>{
+    const norm=Math.hypot(dx,dy);
+    if (!norm || Math.abs(dx)<.50*norm) return false;
+    const right=[Math.abs(dx)/norm,Math.sign(dx)*dy/norm];
+    return sign*dot(x,right)>.15*nx && -sign*dot(y,right)>.15*ny &&
+      det(x,right)>.15*nx && det(y,right)>.15*ny;
+  };
+  const roll=eyes ? sub(read(5),read(2)) : ears ? sub(read(8),read(7)) : sub(shoulders[1],shoulders[0]);
+  if (!diagonal([1,0]) && !diagonal(roll)) return null;
+  const across=q=>dot(sub(q,head),side)/s;
+  const lift=q=>dot(sub(q,head),up)/s;
+  const centre=midpoint(...shoulders);
+  const above=lift(cross)-lift(centre);
+  const offset=Math.abs(across(cross)), gap=across(b)-across(a);
+  const rise=Math.min(dot(x,up),dot(y,up))/s;
+  if (across(shoulders[1])-across(shoulders[0])<.40 ||
+      distance(head,centre)>1.30*s || lift(cross)<-.14 || above<.25 ||
+      offset>.30 || rise<=.16 || across(a)>=-.08 || across(b)<=.08 ||
+      gap<.28 || gap>2.5 || Math.min(dot(x,side),-dot(y,side))<=.08*s) return null;
+
+  const hips=[read(23),read(24)];
+  const pose={shoulders,arms,hips,span:s,cross,claims:arms,shoulderClaims:shoulders,multiple:false};
+  if (!connectedBody(pose) || shoulders.some((q,i)=>distance(q,arms[i])>1.55*s)) return null;
+  // Same crown convention as the face reader. All joint positions stay
+  // in source pixels. The projection below is only for feature extraction.
+  const margin=eyes ? .35 : .39;
+  pose.crown=[head[0]+up[0]*margin*s,head[1]+up[1]*margin*s];
+  const clearance=lift(cross)-margin;
+  if (clearance>=.85 || pose.crown[1]<=0) return null;
+  // A pair of measured tips can establish the opening of a palm or
+  // fist. Close wrists require two distinct hands extending away from
+  // each other and better aligned with their own forearm than the other.
+  const hands=[0,1].map(i=>handCluster([17,19,21].map(j=>read(j+i)).filter(Boolean),s));
+  const opening=[across(u),-across(v)];
+  const narrow=interior<=.12 || Math.min(...opening)<=.04 || opening[0]+opening[1]<=.19;
+  for (const i of [0,1]) {
+    const {centre:tip,tips}=hands[i];
+    if (!tip) {
+      if (narrow) return null;
+      continue;
+    }
+    const wrist=arms[i+2], direction=sub(tip,wrist);
+    const reach=distance(wrist,tip), forward=projection(arms[i],wrist,tip);
+    if (reach>.55*s || forward<-.04*s || distance(tip,arms[3-i])<reach-.03*s) return null;
+    if (narrow && (reach<.04*s || forward<.60*reach ||
+        forward<=projection(arms[1-i],wrist,tip)+.10*reach ||
+        (1-2*i)*dot(direction,side)<=.15*reach || dot(direction,up)<=0 ||
+        !tips.some(q=>distance(q,tip)>.0025*s) ||
+        tips.some(q=>distance(q,wrist)>.65*s || projection(arms[i],wrist,q)<=0))) return null;
+  }
+  pose.hands=hands;
+  if (!narrow && !connectedBody(pose)) return null;
+  const [left,right]=narrow ? [across(hands[0].centre),-across(hands[1].centre)] : opening;
+  if (Math.min(left,right)<=.04 || left+right<=.19) return null;
+  const vector=[interior,angle,left+right,rise,gap,offset,clearance,ratio,
+    2*above,Math.abs(lift(a)-lift(b)),2*Math.min(left,right)]
+    .map(n=>Math.max(-1,Math.min(1,n)));
+  return score(vector,weights)>=sensitive.score ? {pose,vector} : null;
+}
+
+function qualifies(f,arms) {
+  return f?.candidate && score(f.vector,weights)>=scoreThreshold(arms);
 }
 
 // Bind the second vector only to this exact, newly measured frame. Neither
@@ -326,17 +449,88 @@ function freezeFrame(value) {
   return value;
 }
 
+// A steep shoulder line can make features() return null. Keep its usual
+// tracking origin, using the measured shoulder span and axis clearance.
+// Only the vector bound to the exact frame can activate this observation.
+const axisLevels=new WeakMap();
+function trackingFeatures(pose) {
+  const level=axisLevels.get(pose);
+  if (!level) return features(pose);
+  const [x,y]=midpoint(...pose.shoulders), s=pose.span;
+  return {x,y:y-.8*s,s,partial:false,inferredHead:false,level,candidate:false,vector:[]};
+}
+
+function foregroundUpgrade(original,landmarks,w,h) {
+  if (original && qualifies(features(original),original.arms)) return null;
+  const close=closePose(landmarks,w,h);
+  if (close && qualifies(features(close),close.arms)) return {pose:close};
+  const fist=fistAxis(landmarks,w,h);
+  if (fist || profile!==sensitive) return fist;
+  const axis=duoAxis(landmarks,w,h);
+  if (axis) {
+    cameraArms.add(axis.pose.arms);
+    axisLevels.set(axis.pose,axis.vector[6]>0 ? 'above' : 'head');
+  }
+  return axis;
+}
+
+function verifiedFrame(frame,vectors) {
+  if (vectors.size) {
+    for (const pose of vectors.keys()) freezeFrame(pose);
+    fistVectors.set(Object.freeze(frame),vectors);
+  }
+  return frame;
+}
+
 export function foregroundPoses(poses,landmarks,w,h) {
   const estimates=frameEstimates.get(poses) ?? poses;
   if (!singlePose(landmarks,w,h) || estimates.length>1 || estimates[0]?.multiple) return poses;
-  if (poses[0] && qualifies(features(poses[0]))) return poses;
-  const close=closePose(landmarks,w,h);
-  if (close && qualifies(features(close))) return [close];
-  const axis=fistAxis(landmarks,w,h);
-  if (!axis) return poses; // frameEstimates is keyed by the original array.
-  const frame=freezeFrame([axis.pose]);
-  fistVectors.set(frame,axis.vector);
-  return frame;
+  const upgrade=foregroundUpgrade(poses[0],landmarks,w,h);
+  if (!upgrade) return poses; // frameEstimates is keyed by the original array.
+  const {pose,vector}=upgrade;
+  return vector ? verifiedFrame([pose],new Map([[pose,vector]])) : [pose];
+}
+
+// A vertical line must separate the two upper bodies in monitor space.
+// Include even weak, in-frame measurements: a wrist below the ordinary
+// claim threshold may still participate in the neighbour's fist axis.
+const disputedPairs=new WeakSet();
+function horizontalRange(pose,estimate,w) {
+  const xs=pose.slice(11,23).filter(p=>quality(p)>0).map(p=>p.x*w);
+  if (estimate.crown) xs.push(estimate.crown[0]);
+  return xs.length ? [Math.min(...xs),Math.max(...xs)] : null;
+}
+
+export function pairPoses(poses,landmarks,w,h) {
+  const estimates=frameEstimates.get(poses) ?? poses;
+  if (!Array.isArray(landmarks) || landmarks.length!==2 || estimates.length!==2 ||
+      !landmarks.every(Array.isArray) || ![w,h].every(n=>Number.isFinite(n) && n>0)) {
+    return foregroundPoses(poses,landmarks,w,h);
+  }
+  const [a,b]=landmarks.map((pose,i)=>horizontalRange(pose,estimates[i],w));
+  if (!a || !b) return poses;
+  const frame=[], vectors=new Map();
+  if (a[1]>=b[0] && b[1]>=a[0]) {
+    disputedPairs.add(frame);
+    frameEstimates.set(frame,estimates);
+    return frame;
+  }
+  // estimates includes rejected neighbours in sector order. Replace only
+  // the measured slot that won promotion, preserving every missing chain
+  // for interruptsHold without counting a recovered body as its own rival.
+  const measured=estimates.map((raw,i)=>{
+    const original=poses.includes(raw) ? raw : null;
+    const upgrade=foregroundUpgrade(original,[landmarks[i]],w,h);
+    // Keep the new pose's identity for its private tracking anchor.
+    const candidate=upgrade?.pose ?? original;
+    if (upgrade) candidate.multiple=true;
+    if (!candidate || conflicts(candidate,estimates[1-i])) return raw;
+    frame.push(candidate);
+    if (upgrade?.vector) vectors.set(candidate,upgrade.vector);
+    return candidate;
+  });
+  if (frame.length<measured.length) frameEstimates.set(frame,measured);
+  return verifiedFrame(frame,vectors);
 }
 
 // Check each available forearm before discarding incomplete estimates.
@@ -366,16 +560,16 @@ function conflicts(a,b) {
   }));
 }
 
-function independentPoses(poses,ignoreFingers=false) {
+function independentPoses(poses,ignoreFingers=()=>false) {
   return poses.filter((p,i) => p.crown?.[1]>0 && p.span>0 &&
     p.arms?.length===4 && p.arms.every(Boolean) &&
     (p.shoulders?.every(Boolean) || p.upperLinks?.every(Boolean)) &&
-    connectedBody(ignoreFingers ? {...p,hands:undefined} : p) &&
+    connectedBody(ignoreFingers(p) ? {...p,hands:undefined} : p) &&
     !poses.some((q,j) => i!==j && conflicts(p,q)));
 }
 
 function describe(p) {
-  return {points:p.arms,shoulders:p.shoulders,f:features(p)};
+  return {points:p.arms,shoulders:p.shoulders,f:trackingFeatures(p)};
 }
 
 // Only for retaining a displayed signal. The segment intersection must
@@ -399,10 +593,11 @@ function sameBody({f,shoulders,points},track) {
 
 // A rejected estimate can disprove a pending hold even if the identical
 // X returns after the gap. Limit the reset to the affected shoulders.
-function interruptsHold(p,estimates,track) {
+function interruptsHold(p,estimates,track,disputed) {
   const shoulders=p.shoulderClaims ?? p.shoulders;
   if (!track.shoulders?.every(Boolean) || !shoulders?.some(Boolean) ||
       shoulders.some((s,i)=>s && distance(s,track.shoulders[i])>.22*track.s)) return false;
+  if (disputed) return true;
   const arms=p.claims ?? p.arms;
   if (arms?.some((joint,i)=>joint && distance(joint,track.points[i])>.16*track.s)) return true;
   // A second arm within upper-arm reach makes the missing chain ambiguous.
@@ -496,27 +691,30 @@ export class Detector {
     for (const o of this.tracks) if (time-o.seen>maxGap+epsilon) { o.rest=null; o.count=0; }
     const estimates=frameEstimates.get(poses) ?? poses;
     // At a narrow crossing both wrists can be equally near a fist. Only
-    // this single verified frame has already checked each axis against
+    // a verified pose in this exact frame has checked each axis against
     // both elbows. Keep the ordinary shoulder and torso checks.
-    const vector=fistVectors.get(poses);
-    const accepted=independentPoses(poses,!!vector);
+    const vectors=fistVectors.get(poses), disputed=disputedPairs.has(poses);
+    const accepted=independentPoses(poses,p=>vectors?.has(p));
     const rejected=estimates.filter(p=>!accepted.includes(p));
     for (const track of this.tracks) {
-      if (track.count && !track.latched && rejected.some(p=>interruptsHold(p,estimates,track))) {
+      if (track.count && !track.latched && rejected.some(p=>interruptsHold(p,estimates,track,disputed))) {
         track.count=0;
         track.motion=null;
       }
     }
-    const people = accepted.map(describe).filter(({f}) => f && f.s>=46);
-    if (vector && people.length===1) Object.assign(people[0].f,{candidate:true,vector});
+    const people = accepted.map(p=>{
+      const person=describe(p), vector=vectors?.get(p);
+      if (person.f && vector) Object.assign(person.f,{candidate:true,vector});
+      return person;
+    }).filter(({f}) => f && f.s>=46);
     const events=[], active=[];
     const solo = continuous && estimates.length===1 && !estimates[0].multiple && this.tracks.length===1;
     const matched = associate(people,this.tracks,previous,dt,solo);
     // A finger veto still excludes the entire observation. Only an
     // unmatched, already signalled body can use the two complete chains.
     // Test ownership against ALL estimates, including partial neighbours.
-    if (continuous && rejected.length && this.tracks.some(t=>t.latched)) {
-      const vetoed=independentPoses(estimates,true).filter(p=>rejected.includes(p))
+    if (continuous && !disputed && rejected.length && this.tracks.some(t=>t.latched)) {
+      const vetoed=independentPoses(estimates,()=>true).filter(p=>rejected.includes(p))
         .map(describe).filter(({f})=>f && f.s>=46 && stillCrossed(f));
       for (const person of associate(vetoed,this.tracks,previous,dt,solo)) {
         const {track}=person;
@@ -540,7 +738,7 @@ export class Detector {
            points.some((p,i)=>distance(p,track.points[i])>.16*f.s))) track.count=0;
       rememberPose(track,person,time,solo && observed>0 &&
         (retained || (track.count && f.candidate && !f.partial)));
-      const yes = qualifies(f);
+      const yes = qualifies(f,points);
       if (!yes) {
         track.count=0;
         // A low score breaks confirmation, but a complete, still crossed

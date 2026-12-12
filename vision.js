@@ -107,6 +107,14 @@ function checkGPU(gl,focus,name) {
 }
 
 export async function makeCameraModel(maxPeople=4, variant='lite', create=createPose) {
+  const {run,...model} = await makeTracker(maxPeople,variant,create);
+  return {...model,run(frame,time,monitor=frame,torsoFrame=false) {
+    return poseResult(run(frame,time,monitor,torsoFrame),monitor);
+  }};
+}
+
+// Each VIDEO tracker owns its clock, GPU context and foreground reacquisition state.
+async function makeTracker(maxPeople,variant,create,duo=false) {
   const full = variant === 'full', focus = variant === 'auto' || full;
   if (full && !localLaptop()) throw new GPUUnavailable('Full GPU este disponibil doar pe laptopul local.');
   const model = full ? fullModel : heavyModel;
@@ -117,27 +125,32 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
   };
   let gl, api, mirror, padding, stamp=-1;
   let black, sawFramedBody=false, tinyFrames=0, lastSample=-Infinity, retryAt=0;
-  function torsoInput(frame) {
-    const width = frame.videoWidth ?? frame.width, height = frame.videoHeight ?? frame.height;
-    if (!(width > height && height > 0)) return;
+  function torsoInput(frame,region) {
+    const width = region?.width ?? frame.videoWidth ?? frame.width, height = frame.videoHeight ?? frame.height;
+    if (!region && !(width > height && height > 0)) return;
     padding ??= document.createElement('canvas').getContext('2d');
     if (!padding?.canvas || !padding.drawImage || !padding.fillRect || padding.isContextLost?.()) return;
-    const {canvas} = padding, bottom = Math.round(height * 1.6);
+    // Duo adds headroom independently of the existing rounded lower margin.
+    const top = region ? Math.round(height * .25) : 0;
+    const {canvas} = padding, bottom = top + Math.round(height * 1.6);
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== bottom) canvas.height = bottom;
+    if (region) padding.globalAlpha = 1;
     padding.globalCompositeOperation = 'copy';
-    padding.drawImage(frame,0,0,width,height);
+    if (region) padding.drawImage(frame,region.offset,0,width,height,0,top,width,height);
+    else padding.drawImage(frame,0,0,width,height);
     padding.globalCompositeOperation = 'source-over';
     padding.fillStyle = '#353535';
-    padding.fillRect(0,height,width,bottom-height);
-    return {canvas,scaleY:bottom/height};
+    if (top) padding.fillRect(0,0,width,top);
+    padding.fillRect(0,top+height,width,bottom-top-height);
+    return {canvas,scaleY:bottom/height,y0:top/bottom,y1:(top+height)/bottom};
   }
   function close() {
     try { api?.close(); } catch { /* A lost context must not block stopping the source. */ }
     if (mirror) mirror.canvas.width = mirror.canvas.height = 0;
     if (padding?.canvas) padding.canvas.width = padding.canvas.height = 0;
     if (black) black.width = black.height = 0;
-    if (full && gl) {
+    if ((full || duo) && gl) {
       try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* Already lost. */ }
     }
   }
@@ -156,6 +169,9 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
     if (gl) {
       // Compile before play(). Full reuses the surface for mirroring, Auto keeps it black.
       const blank = document.createElement('canvas').getContext('2d');
+      if (duo && (!blank?.canvas || !blank.fillRect || blank.isContextLost?.())) {
+        throw new GPUUnavailable('Analiza pentru 2 persoane necesită Canvas 2D.');
+      }
       if (full) {
         if (!blank?.canvas || !blank.setTransform || !blank.drawImage || blank.isContextLost?.()) {
           throw new GPUUnavailable('Full GPU necesită Canvas 2D.');
@@ -178,7 +194,7 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
   }
   return {
     variant:full ? 'full' : gl ? 'heavy' : 'lite', focus, close,
-    run(frame,time,monitor=frame,torsoFrame=false){
+    run(frame,time,monitor,torsoFrame=false,region){
       if (gl?.isContextLost()) throw Error('WebGL');
       const next=Math.max(stamp+1,Math.round(time*1000));
       // Give VIDEO a miss before the next image, only in a free millisecond.
@@ -191,13 +207,20 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
         retryAt=next+1000;
       }
       stamp=next;
-      const padded = variant === 'auto' && torsoFrame ? torsoInput(frame) : null;
+      const padded = variant === 'auto' && torsoFrame ? torsoInput(frame,region) : null;
+      if (duo && !padded) throw Error('Canvas 2D');
       const input = mirror ? reflectedFrame(frame,mirror) : padded?.canvas ?? frame;
       let {landmarks}=api.detectForVideo(input,stamp);
-      if (full && gl.isContextLost()) throw Error('WebGL');
-      // Only height changed. Preserve depth and keep off-screen joints outside the monitor.
-      if (padded) landmarks = landmarks.map(points=>points.map(p=>
-        Number.isFinite(p?.y) ? {...p,y:p.y*padded.scaleY} : p));
+      if ((full || duo) && gl.isContextLost()) throw Error('WebGL');
+      // Undo the padding in crop coordinates before checking the local track.
+      if (padded) landmarks = landmarks.map(points=>points.map(p=>{
+        if (!Number.isFinite(p?.y)) return p;
+        if (!region) return {...p,y:p.y*padded.scaleY};
+        // Normalized endpoints keep the two real image edges exactly at 0 and 1.
+        const {y0,y1} = padded;
+        if (p.y<y0 || p.y>y1) return null;
+        return {...p,y:(p.y-y0)/(y1-y0)};
+      }));
       if (black && time>lastSample) {
         lastSample=time;
         const view=shoulderView(landmarks,monitor);
@@ -205,14 +228,73 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
         if (view==='framed') sawFramedBody=true;
         tinyFrames=sawFramedBody && view==='tiny' ? tinyFrames+1 : 0;
       }
-      return poseResult(mirror ? landmarks.map(originalView) : landmarks,monitor);
+      return mirror ? landmarks.map(originalView) : landmarks;
     },
   };
+}
+
+function duoResult(trackers,snapshot,frame,time,monitor) {
+  const width = frame.videoWidth ?? frame.width, height = frame.videoHeight ?? frame.height;
+  if (!(width>0 && height>0) || snapshot.isContextLost?.()) throw Error('Canvas 2D');
+  // Freeze the source once. The second GPU call may outlast a video frame.
+  const {canvas} = snapshot;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  snapshot.globalCompositeOperation = 'copy';
+  snapshot.drawImage(frame,0,0,width,height);
+  const crop = Math.round(width*.59);
+  const local = {width:(monitor.videoWidth || monitor.width)*crop/width,height:monitor.videoHeight || monitor.height};
+  const landmarks = [];
+  for (const [side,tracker] of trackers.entries()) {
+    const offset = side ? width-crop : 0;
+    const poses = tracker.run(canvas,time,local,true,{offset,width:crop});
+    if (poses.length !== 1) continue;
+    const points = poses[0].map(p=>{
+      // Extrapolated joints must not become visible in the neighbouring crop.
+      if (!Number.isFinite(p?.x) || !Number.isFinite(p.y) || p.x<0 || p.x>1 || p.y<0 || p.y>1) return null;
+      const point = {...p,x:(offset+p.x*crop)/width};
+      if (Number.isFinite(p.z)) point.z = p.z*crop/width;
+      return point;
+    });
+    const a=points[11], b=points[12];
+    if (!a || !b) continue;
+    // At the seam count the centre once, on the right, even after rounding.
+    const right = (a.x+b.x)/2 >= .5-Number.EPSILON;
+    if (right !== Boolean(side)) continue;
+    landmarks.push(points);
+  }
+  return poseResult(landmarks,monitor);
+}
+
+async function makeDuoModel(create,enabled) {
+  const trackers = [];
+  let snapshot;
+  function close() {
+    for (const tracker of trackers) tracker.close();
+    if (snapshot?.canvas) snapshot.canvas.width = snapshot.canvas.height = 0;
+  }
+  try {
+    snapshot = document.createElement('canvas').getContext('2d');
+    if (!snapshot?.canvas || !snapshot.drawImage || snapshot.isContextLost?.()) {
+      throw new GPUUnavailable('Analiza pentru 2 persoane necesită Canvas 2D.');
+    }
+    for (let i=0;i<2;i++) {
+      trackers.push(await makeTracker(1,'auto',create,true));
+      if (!enabled()) throw new GPUUnavailable('Analiza pentru 2 persoane a fost dezactivată.');
+    }
+  } catch (error) {
+    close();
+    throw error;
+  }
+  return {variant:'heavy',focus:false,duo:true,close,run(frame,time,monitor=frame) {
+    return duoResult(trackers,snapshot,frame,time,monitor);
+  }};
 }
 
 const labels = {auto:'Automat · laptop', lite:'Lite CPU', heavy:'Heavy GPU', full:'Full GPU'};
 const closeUp = 'Prim-plan · 1 persoană';
 const focusHint = closeUp+'. Pentru grup, alege „Heavy GPU · grup”.';
+const duoHint = 'Prim-plan · 2 persoane · stânga și dreapta';
 
 export class PoseControl {
   constructor(select, status, create=createPose) {
@@ -228,17 +310,27 @@ export class PoseControl {
     select.value = this.automatic ? 'auto' : 'lite';
     select.onchange = () => this.setState('ready');
     this.torso = globalThis.document?.getElementById?.('torsoFrame');
-    if (this.torso) {
-      this.torso.checked = false;
-      this.updateTorso();
-      globalThis.window?.addEventListener?.('hashchange',()=>this.updateTorso());
-      globalThis.window?.addEventListener?.('popstate',()=>this.updateTorso());
+    this.duo = globalThis.document?.getElementById?.('duoFrame');
+    this.frameOptions = [this.torso,this.duo].filter(Boolean);
+    for (const box of this.frameOptions) {
+      box.checked = false;
+      box.onchange = () => {
+        if (box.disabled) return;
+        const other = box === this.duo ? this.torso : this.duo;
+        if (box.checked && other) other.checked = false;
+        this.setState('ready');
+      };
+    }
+    if (this.frameOptions.length) {
+      this.updateFrames();
+      globalThis.window?.addEventListener?.('hashchange',()=>this.updateFrames());
+      globalThis.window?.addEventListener?.('popstate',()=>this.updateFrames());
     }
   }
 
-  torsoAvailable() {
+  framesAvailable() {
     if (!this.automatic || this.select.value !== 'auto') return false;
-    if (this.model && !(this.model.variant === 'heavy' && this.model.focus)) return false;
+    if (this.model && !(this.model.variant === 'heavy' && (this.model.focus || this.model.duo))) return false;
     const source = document.getElementById?.('source')?.dataset?.source;
     if (source !== 'camera' && source !== 'video') return false;
     // The DJI receiver also calls its source "camera".
@@ -247,30 +339,33 @@ export class PoseControl {
       && url.hash !== '#drone' && !url.searchParams.getAll('drone').includes('1');
   }
 
-  updateTorso() {
-    if (!this.torso) return;
-    const show = this.torsoAvailable();
-    if (this.torso.parentElement) this.torso.parentElement.hidden = !show;
-    this.torso.hidden = !show;
-    this.torso.disabled = !show || this.select.disabled || Boolean(this.model);
-    if (!show) this.torso.checked = this.useTorso = false;
+  updateFrames() {
+    if (!this.frameOptions.length) return;
+    const show = this.framesAvailable();
+    for (const box of this.frameOptions) {
+      if (box.parentElement) box.parentElement.hidden = !show;
+      box.hidden = !show;
+      box.disabled = !show || this.select.disabled || Boolean(this.model);
+      if (!show) box.checked = false;
+    }
+    if (!show) this.useTorso = false;
   }
 
   setState(phase) {
     if (phase === 'ready') this.warning = '';
     this.select.disabled = phase === 'loading' || Boolean(this.model);
-    this.updateTorso();
+    this.updateFrames();
     const variant = this.model?.variant ?? this.select.value;
     const label = labels[variant];
     const hint = variant === 'full' ? closeUp : focusHint;
-    const scope = this.model ? ' · '+(this.model.focus ? hint : 'max. 4 persoane') : '';
+    const scope = this.model ? ' · '+(this.model.duo ? duoHint : this.model.focus ? hint : 'max. 4 persoane') : '';
     const message = phase === 'loading' ? 'Pregătire · '+label
       : phase === 'playing' && this.model ? 'Activ · '+label+(variant === 'lite' ? '' : ' prin MediaPipe')+scope
       : phase === 'paused' ? 'Pauză · '+label+scope
       : phase === 'stopped' ? 'Oprit' : phase === 'finished' ? 'Redare încheiată'
       : this.select.value === 'heavy' ? 'Experimental · necesită WebGL 2'
       : this.select.value === 'full' ? closeUp
-      : this.select.value === 'auto' && this.automatic ? focusHint : 'În așteptare';
+      : this.select.value === 'auto' && this.automatic ? (this.duo?.checked ? duoHint : focusHint) : 'În așteptare';
     this.status.dataset.warn = String(Boolean(this.warning));
     this.status.textContent = this.warning ? message+' · '+this.warning : message;
   }
@@ -279,11 +374,14 @@ export class PoseControl {
     if (this.model) return;
     let loaded;
     const mode = this.select.value;
-    if (this.torso) this.torso.disabled = true;
-    this.useTorso = this.torso?.checked === true && this.torsoAvailable();
+    for (const box of this.frameOptions) box.disabled = true;
+    const duoEnabled = () => this.duo?.checked === true && this.framesAvailable();
+    const duo = duoEnabled();
+    this.useTorso = !duo && this.torso?.checked === true && this.framesAvailable();
     if (mode === 'full' || mode === 'heavy' || (mode === 'auto' && this.automatic)) {
       try {
-        loaded = await makeCameraModel(4,mode,this.create);
+        loaded = duo ? await makeDuoModel(this.create,()=>current() && duoEnabled())
+          : await makeCameraModel(4,mode,this.create);
       } catch (error) {
         if (!current()) return;
         if (mode !== 'auto') this.select.value = 'lite';
@@ -302,20 +400,23 @@ export class PoseControl {
     }
     if (current()) {
       this.model = loaded;
-      this.updateTorso();
+      this.updateFrames();
     } else loaded.close();
   }
 
   run(frame,time,monitor) {
     try {
-      return this.model.run(frame,time,monitor,this.useTorso && this.torsoAvailable());
+      if (this.model.duo && (!this.duo.checked || !this.framesAvailable())) {
+        throw Error('Analiza pentru 2 persoane a fost dezactivată.');
+      }
+      return this.model.run(frame,time,monitor,this.useTorso && this.framesAvailable());
     } catch (error) {
       // Do not mix two trackers in a hold already in progress.
       const {variant} = this.model;
       if (variant === 'heavy' || variant === 'full') {
         this.select.value = 'lite';
         this.warning = labels[variant]+' s-a oprit. Repornește proba cu Lite CPU.';
-        if (variant === 'full') this.close();
+        if (variant === 'full' || this.model.duo) this.close();
       }
       throw error;
     }

@@ -1,5 +1,5 @@
 import { drawScene } from './scene.js';
-import { foregroundPoses, Detector, holdSeconds } from './detector.js';
+import * as detection from './detector.js';
 import { PoseControl } from './vision.js';
 import { HandOverlay } from './hands.js';
 import { liveGuidance, RecentAnalysis } from './guidance.js';
@@ -13,6 +13,7 @@ import { ArchiveRun, isLaptop } from './archive.js';
 
 export { drawVideoFrame };
 
+const { Detector, holdSeconds } = detection;
 const zone = 'Scena Nord';
 const demoDuration = 60000;
 
@@ -81,6 +82,17 @@ const clock = ms => {
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
 };
 const holdLabel = String(holdSeconds).replace('.', ',') + ' s';
+const waitingForArm = 'Se așteaptă brațul';
+
+// A paused track carries progress for the operator only. Its last points
+// are not measurements of this frame, even when another person is visible.
+function observations(result) {
+  const measured = item => item.paused !== true;
+  if (result.active.every(measured) && result.events.every(measured)) return result;
+  const events = result.events.filter(measured);
+  return {...result,active:result.active.filter(measured),events,event:events.length > 0};
+}
+
 const tips = {
   demo: ['Simulare de un minut', 'Urmărește coatele verzi și încheieturile galbene. Spre final, participantul își acoperă fața cu X-ul pentru mai mult de ' + holdLabel + '.'],
   camera: ['Încadrare pe laptop sau telefon', 'Cuprinde umerii, coatele și încheieturile în cadru. Lasă loc deasupra mâinilor. Menține X-ul deasupra capului sau în fața lui cel puțin ' + holdLabel + '.'],
@@ -172,12 +184,19 @@ function monitor() {
     guideBar.hidden = true;
     rate.textContent = '';
   }
-  function feedback(landmarks, result, time) {
+  function feedback(landmarks, result, time, waiting) {
     const {hz,slow} = cadence.push(time);
     rate.textContent = hz ? hz.toFixed(1).replace('.',',') + ' analize/s' + (slow ? ' · lent' : '') : '';
     rate.dataset.slow = String(slow);
-    guideBar.dataset.active = String(result.active.length>0);
-    byId('guidance').textContent = liveGuidance(landmarks, result);
+    const total = result.active.length + waiting.length;
+    guideBar.dataset.active = String(total > 0);
+    const messages = result.active.length || !waiting.length ? [liveGuidance(landmarks,result)] : [];
+    for (const {held,points} of waiting) {
+      const x = (points?.[0]?.[0] + points?.[1]?.[0]) / 2;
+      const side = total > 1 && Number.isFinite(x) ? (x < canvas.width/2 ? 'Stânga · ' : 'Dreapta · ') : '';
+      messages.push(side + liveGuidance(landmarks,{active:[{held}]}) + ' ' + waitingForArm + '.');
+    }
+    byId('guidance').textContent = messages.join(' ');
     guideBar.hidden = false;
   }
   archive.hidden = !local;
@@ -233,9 +252,18 @@ function monitor() {
     }
   }
 
-  const framing = new Framing(previous => {
+  function isLocalSource() {
+    return !drone && (mode === 'camera' || mode === 'video');
+  }
+
+  function resetDetector(previous) {
     // A held gesture must start over even when its new position looks identical.
     detector = previous ? detector.reframed(previous,framing.crop,canvas.width,canvas.height,framing.monitor) : new Detector();
+    detector.sticky = isLocalSource();
+  }
+
+  const framing = new Framing(previous => {
+    resetDetector(previous);
     detail.clear();
     clearBody();
     hands.clear();
@@ -488,7 +516,7 @@ function monitor() {
     if (token !== generation) return;
     adjusting = false;
     trackingControls();
-    detector = new Detector();
+    resetDetector();
     detail.clear();
     showCameraZoom(track);
     resetAnalysis();
@@ -706,9 +734,13 @@ function monitor() {
     byId('frame').replaceChildren();
   };
 
-  function observe(result, frame, sampledAt = frame, incomplete = false) {
+  function observe(result, frame, sampledAt = frame, incomplete = false, waiting = false) {
     for (const event of result.events) flag(frame, event, sampledAt);
     if (!compareOriginal) for (const {points} of result.active) mark(context, points);
+    if (waiting && !result.active.length) {
+      indicate('X în observare', waitingForArm, true);
+      return;
+    }
     if (!result.visible) {
       indicate('Vizibilitate insuficientă', 'Verifică umerii, coatele și ambele încheieturi', true);
       return;
@@ -810,16 +842,29 @@ function monitor() {
           const frame = mode === 'video' ? Math.round(seconds * 1000) : time;
           renderVideo();
           if (!adjusting) {
-            const foreground = !drone && (mode === 'camera' || mode === 'video') && pose.model.focus === true;
+            const localSource = isLocalSource();
+            const foreground = localSource && pose.model.focus === true;
+            const duo = localSource && pose.model.duo === true;
             const sample = {frame,foreground};
             hands.sample(raw, data => checkHands(sample, data));
             if (run?.recording) run.poseModel(pose.model.variant,Boolean(pose.warning),pose.select.value);
             const started = performance.now();
             const pixels = analysisFrame(video, analysis.crop, analysis.size, input);
-            const {poses, people, landmarks} = pose.run(pixels, seconds, canvas);
-            const currentPoses = sample.foreground === true && landmarks.length === 1
-              ? foregroundPoses(poses, landmarks, canvas.width, canvas.height) : poses;
-            const result = detector.observe(currentPoses, seconds);
+            let currentPoses, people, landmarks;
+            const restore = detection.enableSensitiveCamera();
+            try {
+              ({poses: currentPoses, people, landmarks} = pose.run(pixels, seconds, canvas));
+              if (duo) {
+                currentPoses = detection.pairPoses(currentPoses, landmarks, canvas.width, canvas.height);
+              } else if (sample.foreground === true && landmarks.length === 1) {
+                currentPoses = detection.foregroundPoses(currentPoses, landmarks, canvas.width, canvas.height);
+              }
+            } finally {
+              restore();
+            }
+            const detected = detector.observe(currentPoses, seconds);
+            const waiting = detected.active.filter(item => item.paused === true && item.held > 0);
+            const result = observations(detected);
             if (mode==='camera' && run?.recording) recent.observe(run.recordingMs,landmarks,result);
             sample.landmarks = landmarks;
             sample.primary = episodes.frame(frame,landmarks,raw.canvas,result);
@@ -828,10 +873,10 @@ function monitor() {
               const episode=sample.primary.review(sleeves.activePoints,!!hint);
               if (episode) episode.card=suggest(frame,hint,capture(sourceFrame),true);
             }
-            feedback(landmarks, result, frame / 1000);
+            feedback(landmarks, result, frame / 1000, waiting);
             const elapsed = performance.now() - started;
             if (run?.recording) run.analyzed(started,landmarks,result);
-            observe({...result,events:sample.primary.events}, frame, time, result.visible < people);
+            observe({...result,events:sample.primary.events}, frame, time, result.visible < people, waiting.length > 0);
             const bodyVisible = showBody(landmarks);
             hands.showPose(landmarks, canvas, bodyVisible);
             if (analysis.record(elapsed)) showAnalysis();
@@ -904,7 +949,7 @@ function monitor() {
     }
     selectedFile = mode==='video' ? file ?? selectedFile : undefined;
     session = new Session(mode);
-    detector = new Detector();
+    resetDetector();
     lastSample = lastFileSample = -Infinity;
     lastVideoFrame = null;
     lastFresh = 0;

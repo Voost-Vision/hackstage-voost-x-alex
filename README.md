@@ -44,13 +44,19 @@ Pentru **Cameră** sau **Video local**, alege din **Model de postură** înainte
 | **Lite CPU** | Implicit pe mobil. Util și când GPU nu este disponibil. | Modelul de bază, pentru cel mult 4 posturi. |
 | **Full GPU · prim-plan** | O persoană, numai pe laptopul local. | Full din `npm run setup:full`. Analizează o copie oglindită și readuce reperele în orientarea originală. |
 
-Pentru alegerea modelului, aplicația consideră „laptop local” un browser detectat ca nemobil, deschis prin HTTP pe `localhost` sau `127.0.0.1`. În afara acestui context, Full este ascuns, iar Auto folosește Lite. În prim-plan, o a doua persoană poate trece neobservată. Limita de patru posturi nu garantează că toate vor fi găsite.
+Pentru alegerea modelului, aplicația consideră „laptop local” un browser detectat ca nemobil, deschis prin HTTP pe `localhost` sau `127.0.0.1`. În afara acestui context, Full este ascuns, iar Auto folosește Lite. În prim-plan, o a doua persoană poate trece neobservată. **Heavy GPU · grup** și **Lite CPU** caută cel mult patru posturi. La suprapuneri pot rata persoane sau pot atribui un braț altei persoane.
 
 **Verifică starea „Activ” și limita de persoane de lângă selector.** Auto și Heavy de grup pot afișa același nume, „Heavy GPU”. Modurile GPU cer WebGL 2. Pentru Auto pe laptop și Full, aplicația cere un GPU recunoscut și verifică din nou amprenta SHA-256 a modelului primit de browser. Pentru Heavy de grup, verificarea amprentei se face la instalare.
 
 Dacă modelul GPU nu pornește, aplicația afișează motivul și încearcă Lite CPU. Dacă nici Lite nu pornește, verifică instalarea cu `npm run setup`. O eroare GPU în timpul analizei întrerupe proba și selectează Lite pentru repornire. Selectorul este blocat în timpul pregătirii, analizei și pauzei. Pentru a-l schimba, oprește camera, lasă redarea să se încheie sau selectează din nou fișierul.
 
 În **Automat · laptop**, după ce a văzut o persoană bine încadrată, modelul poate rămâne fixat pe o siluetă mică la marginea imaginii. După trei analize consecutive în această situație, aplicația încearcă să reia căutarea, cel mult o dată pe secundă. Poate pierde gestul între timp.
+
+### Prim-plan cu pumnii închiși
+
+Pe laptopul local, alege **Cameră** sau **Video local**, apoi **Automat · laptop**. Dacă marginea de jos taie trunchiul, bifează **Prim-plan cu pumnii închiși** înainte de pornire. Lasă umerii, coatele și pumnii în cadru.
+
+Opțiunea experimentală de încadrare pornește debifată. Se aplică doar cu Heavy activ și imagine în format peisaj. Pose primește o copie extinsă în jos cu o bandă gri de circa 60% din înălțimea imaginii. Aplicația readuce reperele la coordonatele inițiale. Imaginea afișată, înregistrarea și gestul cerut rămân neschimbate.
 
 ## Cum faci o probă
 
@@ -68,7 +74,7 @@ Dacă modelul GPU nu pornește, aplicația afișează motivul și încearcă Lit
 
 ### La ce rezoluție se analizează X-ul
 
-În **Cameră** și **Video local**, compară **Sursă** sau **Decupaj** cu **Analiză X**. Prima dimensiune arată pixelii disponibili, a doua arată intrarea în modelul Pose. Ambele moduri pornesc de la dimensiunea reală, până la 3840 × 2160 px sau 2160 × 3840 px în portret. O sursă de 1280 × 720 px rămâne la această rezoluție. Un decupaj mai mic nu se mărește pentru analiză.
+În **Cameră** și **Video local**, compară **Sursă** sau **Decupaj** cu **Analiză X**. Prima dimensiune arată pixelii disponibili. **Analiză X** arată rezoluția aleasă pentru Pose, fără banda gri opțională. Ambele moduri pornesc de la dimensiunea reală, până la 3840 × 2160 px sau 2160 × 3840 px în portret. O sursă de 1280 × 720 px rămâne la această rezoluție. Un decupaj mai mic nu se mărește pentru analiză.
 
 - **Automată** este opțiunea inițială. Dacă cel puțin 6 din ultimele 8 analize X depășesc 125 ms fiecare, latura lungă coboară la următoarea treaptă mai mică, 1920 sau 1280 px. Fiecare treaptă cere 8 măsurători noi. Schimbarea sursei, modului, încadrării sau orientării imaginii reia dimensionarea.
 - **Sursă · max. 4K** păstrează rezoluția inițială chiar dacă analiza încetinește. O intrare mai mare nu garantează detecții mai bune.
@@ -126,10 +132,11 @@ După un marcaj, aplicația rezumă cadrele analizate în ultimele 10 secunde de
 
 ### Cum se verifică un X în prim-plan
 
-Pe laptop, în **Cameră** și **Video local**, cu **Automat** sau **Full GPU** activ pentru o singură persoană, ambele verificări cer cel puțin **1,2 s și 6 observații acceptate**.
+În **Cameră** și **Video local**, folosește **Automat · laptop** cu Heavy activ sau **Full GPU · prim-plan**. Verificările de mai jos cer o singură postură. Confirmarea cere în continuare **cel puțin 1,2 s și 6 observații acceptate**. Timpul neobservat nu se adună.
 
 - **Semnalare automată.** Dacă modelul de postură (Pose) vede clar umerii și măsoară ambele coate și încheieturi, dar unele scoruri sunt prea mici pentru verificarea obișnuită, aplicația verifică și direcția a cel puțin două degete de la fiecare mână. Folosește reperele Pose din același cadru, chiar și cu **Mâini live** oprit. Degetele nu pot înlocui o articulație lipsă.
-- **Posibil X · verifică mâinile.** Când poziția coatelor este incertă, modelul separat **Mâini live** poate detecta două mâini ridicate. Dacă orientarea lor sugerează un X la nivelul capului sau deasupra și se văd clar umerii, apare doar un indiciu. Pentru un singur astfel de indiciu, butonul galben arată „1 posibil X · verifică”.
+- **X aproape de încheieturi.** Detectorul verifică direcția pumnilor dacă verificarea obișnuită și cea cu degetele nu acceptă cadrul. Poate semnala automat X-ul chiar dacă ai debifat **Prim-plan cu pumnii închiși** și **Mâini live**. Intersecția trebuie să fie în interiorul ambelor segmente cot–încheietură, de la frunte în sus. Simpla atingere a încheieturilor nu ajunge. Această verificare lipsește în **Demo**, pe receptorul DJI și în modurile de grup.
+- **Posibil X · verifică mâinile.** Dacă poziția coatelor este incertă, **Mâini live** poate detecta două mâini ridicate. Dacă umerii se văd clar și orientarea mâinilor sugerează un X la nivelul capului sau deasupra, apare doar un indiciu pentru verificare manuală. Pentru un singur astfel de indiciu, butonul galben arată „1 posibil X · verifică”.
 
 Alte indicii pot apărea când direcția palmelor se potrivește cu poziția coatelor sau când contururile mânecilor susțin un X la o singură postură cu umerii, coatele și cel puțin o încheietură vizibile. Aceste verificări cer minimum 1,2 s. **Original** și dezactivarea **Mâini live** suspendă verificările pentru indicii.
 
@@ -173,6 +180,10 @@ Serverul scrie jurnalul prin înlocuire atomică, la evenimente, periodic la 5 s
 Contează intersecția din interiorul celor două antebrațe. Pentru cameră și fișiere video cerem două lanțuri umăr–cot–încheietură plauzibile din aceeași poziție MediaPipe. Când lipsesc reperele feței, folosim doi umeri aproximativ orizontali. Verificarea obișnuită cere atunci scoruri ridicate pentru toate cele șase articulații. În prim-plan se aplică și verificarea cu reperele degetelor descrisă mai sus. Distanța dintre umeri estimează scara și poziția capului. În demo, liniile colorate pot confirma legătura brațelor și când mulțimea acoperă marcajele umerilor. La finalul simulării apare și un X peste față.
 
 Verificăm continuitatea fiecărui braț de la umăr până la încheietură. Când sunt clare, șoldurile susțin orientarea trunchiului. Reperele degetului mic, arătătorului și degetului mare ajută la verificarea legăturii mâinii cu încheietura. Cel puțin două repere oferă o aproximare a poziției mâinii, fără contur precis al palmei. Un pumn închis sau degete ascunse sunt acceptabile dacă brațele sunt clare. Nu se identifică automat ceasuri, inele ori unghii.
+
+**Verificarea experimentală la încheieturi** folosește trei repere Pose de la fiecare mână din același cadru. Degetul mic, arătătorul și degetul mare trebuie să apară grupate în prelungirea antebrațului. Pumnii contribuie doar la măsurarea deschiderii X-ului. Scorul minim al clasificatorului este **0,65**.
+
+Umerii, coatele, încheieturile și reperele degetelor trebuie să fie în cadru. Distanța dintre umeri trebuie să atingă cel puțin 46 px și 18% din latura scurtă a monitorului. Se ia minimul dintre vizibilitate (`visibility`) și prezență (`presence`, implicit 1). Pragurile minime sunt 0,85 pentru fiecare umăr, 0,30 pentru fiecare cot, 0,08 pentru fiecare încheietură și `Number.EPSILON` pentru fiecare deget.
 
 ### Cum se măsoară continuitatea
 
@@ -221,7 +232,7 @@ Acesta este un prototip pentru probe controlate. O persoană poate dansa făcân
 
 Fișele publicate de LiteRT Community pentru [Pose Lite](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite), [Heavy](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Heavy), [Full](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Full) și [Gesture Recognizer](https://huggingface.co/litert-community/MediaPipe-GestureRecognizer) indică Apache-2.0. Sursele efective sunt fișierele Google din tabel. Verificarea SHA-256 confirmă versiunea descărcată. Nu am comparat octet cu octet pachetele Google cu cele din fișele LiteRT. Pentru arhitectură și datele de antrenare consultă [fișa BlazePose GHUM 3D](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf).
 
-- **Verificarea în prim-plan** a fost documentată cu ajutorul Codex pe baza codului și a testelor cu repere sintetice din proiect. Aceste teste nu măsoară câte gesturi sunt ratate în condiții reale.
+- **Verificarea în prim-plan**. Codex cu GPT-6.3 Astra a documentat [încadrarea](vision.js) și [verificarea la încheieturi](detector.js) pe baza codului și a testelor sintetice. Performanța modelului pe imagini reale cu pumnii închiși nu a fost verificată independent.
 - **Postură și mâini**. Codex a contribuit la selecția Heavy, revenirea la Lite, afișarea celor 21 de puncte pe mână și testele sintetice. [vision.js](vision.js) configurează căutarea posturii cu pragul 0,32 în prim-plan și 0,50 în modurile pentru cel mult patru persoane. [hands-worker.js](hands-worker.js) folosește 0,35 pentru detectarea mâinilor și 0,40 pentru prezență. Etichetele „Pumn” și „Palmă deschisă” cer un scor de cel puțin 0,65. [skeleton.js](skeleton.js) folosește reperele Pose existente, fără alt model. În cadrul brut, verificarea mâinilor asociază `Left` cu brațul 11–13–15 și `Right` cu brațul 12–14–16. Vezi [schimbarea convenției de etichetare în MediaPipe](https://github.com/google-ai-edge/mediapipe/commit/ed0c8d8). Etichetele pot fi incerte când mâinile se acoperă. Codex a verificat prin rulări locale separarea indiciilor, afișarea scheletului și navigarea la cel mai recent indiciu.
 - **Harta de mișcare, versiunea 2**. Un agent Codex cu GPT-6.3 Astra a adăugat estimarea pe o fereastră scurtă și teste de stabilitate la schimbarea direcției. Verificarea se face cu `node --test test/motion.test.mjs test/motion-stability.test.mjs`, pe repere sintetice. Se păstrează sursele și dependențele versiunii 1.
 - **Harta de mișcare, versiunea 1**. La cererea lui Alex din 12 decembrie 2026, doi agenți Codex cu GPT-6.3 Astra au creat separat pentru acest proiect comparația mișcării, panoul și probele sintetice. Codex a integrat contribuțiile și a verificat lupa și prioritatea pe coordonate sintetice cu `node --test test/motion.test.mjs`. Harta folosește reperele Pose existente și Canvas 2D, fără model, bibliotecă, licență externă sau set de date suplimentar. Aceste teste nu măsoară performanța în mulțimi reale.

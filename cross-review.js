@@ -97,9 +97,11 @@ export class ReviewEpisodes {
   constructor() { this.reset(); }
   reset() { this.tracks=[]; }
 
-  track(ms,center,size,available=this.tracks) {
+  track(ms,center,size,available=this.tracks,anchor='elbows') {
     let best, gap=Infinity;
     for (const row of available) {
+      // An unmatched pair of elbows must never move or rearm a shoulder track.
+      if (row.anchor!==anchor) continue;
       const d=distance(center,row.center);
       if (d<gap && d<.35*Math.min(row.size,size) && Math.abs(Math.log(size/row.size))<.35) {
         best=row;
@@ -107,7 +109,7 @@ export class ReviewEpisodes {
       }
     }
     if (!best) {
-      best={ms,center,size,episode:{}};
+      best={ms,center,size,anchor,episode:{}};
       this.tracks.push(best);
     } else if (ms>=best.ms) Object.assign(best,{ms,center,size});
     return best;
@@ -127,11 +129,11 @@ export class ReviewEpisodes {
     this.tracks=this.tracks.filter(row=>ms-row.ms<=850);
     const available=new Set(this.tracks), bodies=[];
     for (const pose of landmarks) {
-      const [a,b,...arms]=[11,12,13,14,15,16].map(i=>
-        visible(pose?.[i],.45) ? [pose[i].x*width,pose[i].y*height] : null);
+      const read=(i,min)=>visible(pose?.[i],min) ? [pose[i].x*width,pose[i].y*height] : null;
+      const [a,b,...arms]=[11,12,13,14,15,16].map(i=>read(i,.45));
       const span=a && b && distance(a,b);
       if (!span) continue;
-      const row=this.track(ms,midpoint(a,b),span,available);
+      const row=this.track(ms,midpoint(a,b),span,available,'shoulders');
       available.delete(row);
       if (this.crossed(arms,row.center[1])) row.episode.rest=undefined;
       else {
@@ -142,6 +144,7 @@ export class ReviewEpisodes {
       // a release in the next frame only if Pose actually saw both arms.
       if (row.latest && arms.every(Boolean)) row.latest.nextArms=ms;
       row.latest={shoulders:[a,b],elbows:arms.slice(0,2),episode:row.episode,
+        measuredElbows:[arms[0] ?? read(13,.30),arms[1] ?? read(14,.30)],
         released:clearRelease(pose,width,height)};
       bodies.push(row.latest);
     }
@@ -162,8 +165,16 @@ export class ReviewEpisodes {
       }
       return this.observe(ms,points,trigger,automatic,body?.episode,body?.nextArms);
     };
-    const events=result.events.filter(({points})=>review(points,false,true));
-    for (const {points} of result.active) review(points,false);
+    // Foreground Pose accepts weaker elbows. They identify a detector
+    // result only, never a crossing, a release or a delayed worker reply.
+    const primary=(points,automatic)=>{
+      if (!Array.isArray(points)) return false;
+      const matches=bodies.filter(({measuredElbows})=>measuredElbows.every((p,i)=>
+        p && p[0]===points[i]?.[0] && p[1]===points[i]?.[1]));
+      return this.observe(ms,points,false,automatic,matches.length===1 ? matches[0].episode : undefined);
+    };
+    const events=result.events.filter(({points})=>primary(points,true));
+    for (const {points} of result.active) primary(points,false);
     return {events,review};
   }
 
