@@ -4,15 +4,15 @@ export const distance = (a,b) => Math.hypot(...sub(a,b));
 const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
 const clamp = v => Math.max(-1, Math.min(1, v));
 
-// A pose belongs to one head. Span is a face-based estimate of shoulder
-// width in pixels, available even when both shoulders are occluded.
-// Arms keep the original elbow–wrist pairs, including for mirrored footage.
-export function features({crown, span, shoulders, arms}) {
+// Keep the shoulder–elbow–wrist chains intact, including in mirrored footage.
+// Only the pixel demo can independently verify a link to a hidden shoulder.
+export function features({crown, span, shoulders, arms, upperLinks, inferredHead = false}) {
   if (!point(crown) || !Number.isFinite(span) || span <= 0 ||
       arms?.length !== 4 || !arms.every(point) || shoulders?.length !== 2 ||
       shoulders.some(p => p !== null && !point(p))) return null;
 
   const partial = shoulders.includes(null);
+  if (partial && (inferredHead || !upperLinks?.[0] || !upperLinks[1])) return null;
   const s = partial ? span : distance(...shoulders);
   if (s < .60*span || s > 1.65*span) return null;
   const local = p => [(p[0]-crown[0])/s, (p[1]-crown[1])/s];
@@ -25,7 +25,7 @@ export function features({crown, span, shoulders, arms}) {
     if (!shoulder) continue;
     const reach = distance(shoulder,elbow);
     if (side*shoulder[0] < .1 || side*shoulder[0] > .95 ||
-        shoulder[1] < .3 || shoulder[1] > 1.35 || reach > 1.32) return null;
+        shoulder[1] < .3 || shoulder[1] > 1.35 || reach < .10 || reach > 1.32) return null;
   }
 
   const x = sub(u,a), y = sub(v,b), z = sub(b,a);
@@ -39,18 +39,22 @@ export function features({crown, span, shoulders, arms}) {
   const offset = Math.abs(a[0]+h*x[0]), clearance = -(a[1]+h*x[1]);
   const ratio = Math.min(nx,ny)/Math.max(nx,ny);
   const elbowLift = -Math.max(a[1],b[1]), wristLift = -Math.max(u[1],v[1]);
-  const vector = [interior,angle,spread,up,gap,offset,clearance,ratio,elbowLift,wristLift].map(clamp);
+  const aboveShoulders = (partial ? .8 : Math.min(l[1],r[1])) + clearance;
+  const vector = [interior,angle,spread,up,gap,offset,clearance,ratio,aboveShoulders,
+    Math.abs(a[1]-b[1])].map(clamp);
 
-  // With no visible shoulder pair, require a tighter, symmetric X around
-  // the head. Never construct an arm by joining joints from two people.
+  // The crossing must be in the head band or above it, clear of the chest.
+  // Allow projected upper arms to shorten when the elbows point forward.
   const candidate = interior > .12 && angle > .52 && up > .16 &&
-    clearance > (partial ? .15 : .10) && clearance < .85 &&
-    offset < (partial ? .16 : .25) && elbowLift > -.24 && wristLift > .2 &&
+    clearance >= -.62 && clearance < .85 && aboveShoulders > .13 &&
+    offset < (partial || inferredHead ? .16 : .25) && elbowLift > -1.02 && wristLift > -.5 &&
+    Math.abs(a[1]-b[1]) < .40 && Math.abs(u[1]-v[1]) < .45 &&
     a[0] < -.08 && b[0] > .08 && gap > .28 && gap < 1.24 &&
     u[0] > .04 && v[0] < -.04 && spread > .19 && spread < 1.2 &&
     ratio > (partial ? .63 : .5) && Math.min(nx,ny) > .32 && Math.max(nx,ny) < 1.22 &&
     (!partial || (Math.abs(a[0]+b[0]) < .34 && Math.abs(a[1]-b[1]) < .28));
-  return {vector,candidate,partial,s:span,x:crown[0],y:crown[1]};
+  return {vector,candidate,partial,inferredHead,level:clearance>0?'above':'head',
+    s:span,x:crown[0],y:crown[1]};
 }
 
 export function score(v,weights){

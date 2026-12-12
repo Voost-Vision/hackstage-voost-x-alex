@@ -9,7 +9,7 @@ function dataset(seed,n) {
   const between = (a,b) => a+(b-a)*rand();
   const data = [];
   for (let i=0;i<n;i++) {
-    const mode = i%12, positive = mode<4;
+    const mode = i%14, positive = mode<4 || mode===9 || mode===12 || mode===13;
     const elevation = between(-.17,.09), e = between(.2,.48), w = between(.14,.41);
     const reach = between(.44,.77), asym = between(-.07,.07);
     const a = [-e,elevation], b = [e,elevation+asym];
@@ -19,8 +19,8 @@ function dataset(seed,n) {
     if (mode===6) { u[1] += 1; v[1] += 1; }             // crossed downward
     if (mode===7) { u[0] = .88; v[0] = .25; }           // both hands to one side
     if (mode===8) v[1] = elevation+.25;                  // wave
-    if (mode===9 || mode===10) {                         // face or chest
-      const shift = (mode===9 ? between(.04,.51) : between(.75,1.15))
+    if ([9,10,12,13].includes(mode)) {                   // head or chest
+      const shift = (mode===10 ? between(.75,1.15) : between(-.09,.57))
         - elevation + reach*e/(w+e);
       for (const p of [a,b,u,v]) p[1] += shift;
     }
@@ -28,8 +28,8 @@ function dataset(seed,n) {
     const noisy = ([x,y]) => [x+between(-.04,.04), y+between(-.04,.04)];
     const shoulderHeight = between(.63,.89);
     const pose = {
-      crown: noisy([0,0]), span: between(.89,1.12),
-      shoulders: rand()<.28 ? [null,null] : [[-.5,shoulderHeight],[.5,shoulderHeight]].map(noisy),
+      crown: mode===13 ? [0,shoulderHeight-.8] : noisy([0,0]), span: between(.89,1.12),
+      shoulders: [[-.5,shoulderHeight],[.5,shoulderHeight]].map(noisy), inferredHead:mode===13,
       arms: [a,b,u,v].map(noisy),
     };
     const f = features(pose);

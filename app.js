@@ -76,9 +76,9 @@ const clock = ms => {
 const labels = {demo: 'Simulare', camera: 'Cameră', video: 'Video local'};
 const holdLabel = String(holdSeconds).replace('.', ',') + ' s';
 const tips = {
-  demo: ['Simulare de un minut', 'Punctele bleu de lângă ochi ajută la estimarea creștetului. Urmărește coatele verzi și încheieturile galbene. X-ul trebuie să rămână deasupra capului cel puțin ' + holdLabel + '.'],
-  camera: ['Încadrare pe laptop sau telefon', 'Ridică brațele și verifică dacă se văd capul, coatele și ambele încheieturi. Dacă mâinile ies din cadru, fă un pas înapoi, înclină camera în sus sau ține telefonul vertical. Lasă loc deasupra mâinilor și menține X-ul cel puțin ' + holdLabel + '.'],
-  video: ['Fișier de pe dispozitiv', 'Apasă „Pornește” pentru redare la viteză normală. Verifică dacă se văd capul și ambele antebrațe în X deasupra lui cel puțin ' + holdLabel + '.'],
+  demo: ['Simulare de un minut', 'Urmărește coatele verzi și încheieturile galbene. Spre final, participantul își acoperă fața cu X-ul pentru mai mult de ' + holdLabel + '.'],
+  camera: ['Încadrare pe laptop sau telefon', 'Cuprinde umerii, coatele și încheieturile în cadru. Lasă loc deasupra mâinilor. Menține X-ul deasupra capului sau în fața lui cel puțin ' + holdLabel + '.'],
+  video: ['Fișier de pe dispozitiv', 'Apasă „Pornește” pentru redare la viteză normală. Verifică dacă se văd ambele brațe de la umeri până la încheieturi.'],
 };
 
 function monitor() {
@@ -289,7 +289,7 @@ function monitor() {
     ctx.restore();
   }
 
-  function flag(frame, {points, partial}, sampledAt) {
+  function flag(frame, {points, partial, inferredHead, level}, sampledAt) {
     const card = document.createElement('button');
     card.className = 'event';
     const snapshot = capture(canvas);
@@ -301,7 +301,7 @@ function monitor() {
     }
     mark(snapshot.getContext('2d'), points);
     const label = document.createElement('span');
-    label.textContent = partial ? 'X sus · umeri ascunși' : 'Posibil X deasupra capului';
+    label.textContent = level === 'head' ? 'Posibil X la nivelul capului' : 'Posibil X deasupra capului';
     const location = document.createElement('small'), action = document.createElement('em');
     location.textContent = zone + ' · ' + clock(frame);
     action.textContent = labels[mode] + ' · Verifică →';
@@ -313,8 +313,9 @@ function monitor() {
       byId('enhanceSignal').hidden = !region;
       byId('enhanceSignal').onclick = region ? () => detail.open(region, 'Semnal · ' + location.textContent) : null;
       byId('detail').textContent = labels[mode] + ' · ' + location.textContent +
-        (partial ? ' · Umeri parțial sau complet ascunși. Asocierea brațelor este incertă. ' : ' · ') +
-        'Verifică dacă antebrațele aceleiași persoane se intersectează clar deasupra creștetului. Închiderea actualizează doar lista locală.';
+        (partial ? ' · Umeri ascunși în simulare. ' : ' · ') +
+        (inferredHead ? 'Poziția capului a fost estimată din umeri. ' : '') +
+        'Verifică dacă antebrațele aceleiași persoane se intersectează la nivelul capului sau deasupra lui.';
       review.returnValue = 'back';
       review.showModal();
     };
@@ -338,16 +339,17 @@ function monitor() {
     for (const event of result.events) flag(frame, event, sampledAt);
     for (const {points} of result.active) mark(context, points);
     if (!result.visible) {
-      indicate('Vizibilitate insuficientă', 'Verifică dacă se văd capul, coatele și ambele încheieturi', true);
+      indicate('Vizibilitate insuficientă', 'Verifică umerii, coatele și ambele încheieturi', true);
       return;
     }
-    const warning = result.partial ? 'Umeri ascunși · asociere incertă'
+    const warning = result.partial ? 'Umeri ascunși în simulare'
+      : result.active.some(item => item.inferredHead) ? 'Poziția capului estimată din umeri'
       : incomplete ? 'Unele persoane nu se văd clar' : '';
     if (result.active.length) {
-      indicate(result.active.some(item => item.sustained) ? 'X menținut sus' : 'X sus în observare',
+      indicate(result.active.some(item => item.sustained) ? 'X menținut' : 'X în observare',
         warning || 'Verificare manuală', Boolean(warning));
     } else {
-      indicate('Monitorizare', warning || 'Cap și brațe vizibile', Boolean(warning));
+      indicate('Monitorizare', warning || 'Brațe vizibile', Boolean(warning));
     }
   }
 

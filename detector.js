@@ -32,11 +32,21 @@ export function markerPoses({width:w,height:h,data:p}) {
     }
     return count>=5;
   };
-  const poses = [];
+  const poses = [], anchors = [];
   for (const left of temples) {
     const right = temples.find(p => p[0]-left[0]>34 && p[0]-left[0]<65 && Math.abs(p[1]-left[1])<6);
     if (!right) continue;
     const [x,y] = midpoint(left,right), span = distance(left,right)/.4;
+    anchors.push({x,y,span,inferredHead:false});
+  }
+  // At face level both temple dots may disappear behind a forearm.
+  for (const left of shoulders) for (const right of shoulders) {
+    const span = right[0]-left[0];
+    if (span < 85 || span > 160 || Math.abs(left[1]-right[1]) > 6) continue;
+    const [x,base] = midpoint(left,right), y = base-.45*span;
+    if (!anchors.some(a => Math.hypot(a.x-x,a.y-y)<.2*span)) anchors.push({x,y,span,inferredHead:true});
+  }
+  for (const {x,y,span,inferredHead} of anchors) {
     const pair = [-1,1].map(side => {
       const anchor = [x+side*.5*span, y+.45*span];
       const shoulder = shoulders.find(p => distance(p,anchor)<.12*span) ?? null;
@@ -49,7 +59,7 @@ export function markerPoses({width:w,height:h,data:p}) {
     });
     const [l,r] = pair;
     if (!l && !r || l && r && (l.elbow===r.elbow || l.wrist===r.wrist)) continue;
-    poses.push({crown:[x,y-.35*span],span,shoulders:[l?.shoulder,r?.shoulder],
+    poses.push({crown:[x,y-.35*span],span,inferredHead,upperLinks:[!!l,!!r],shoulders:[l?.shoulder,r?.shoulder],
       arms:[l?.elbow,r?.elbow,l?.wrist,r?.wrist]});
   }
   return independentPoses(poses);
@@ -75,6 +85,16 @@ function face(read) {
   return {crown:[x,y-(eyes ? .35 : .39)*span], span};
 }
 
+// Two confident, approximately horizontal shoulders and both complete arms
+// in one pose can locate the head band without any facial landmark.
+function bodyAnchor(shoulders) {
+  if (!shoulders.every(Boolean)) return null;
+  const span = distance(...shoulders);
+  if (!span || Math.abs(shoulders[0][1]-shoulders[1][1]) > .28*span) return null;
+  const [x,y] = midpoint(...shoulders);
+  return {span,crown:[x,y-.8*span],inferredHead:true};
+}
+
 export function fromLandmarks(landmarks,w,h) {
   const poses = [];
   for (const pose of landmarks) {
@@ -84,28 +104,40 @@ export function fromLandmarks(landmarks,w,h) {
           !(p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1)) return null;
       return [p.x*w,p.y*h];
     }
-    const shoulders = [read(11),read(12)];
-    const confidence = shoulders.includes(null) ? .75 : .62;
-    const head = face(i => read(i,confidence));
+    const visible = face(read);
+    const confidence = visible ? .62 : .78;
+    const shoulders = [read(11,confidence),read(12,confidence)];
+    const contradictory = read(0) && ((read(2) && read(5)) || (read(7) && read(8))) && !visible;
+    const head = visible ?? (contradictory ? null : bodyAnchor(shoulders));
     const arms = [13,14,15,16].map(i => read(i,confidence));
-    if (!head || head.crown[1]<=0) continue;
-    poses.push({...head,shoulders,arms});
+    // Keep even unusable poses for conflict checks before filtering.
+    poses.push({...head,shoulders,arms,claims:[13,14,15,16].map(i => read(i))});
   }
   return independentPoses(poses);
 }
 
 // Check each available forearm before discarding incomplete estimates.
 // A hidden second wrist does not make the first forearm independent.
-function sharesArm(a,b) {
-  const tolerance = .13*Math.min(a.span,b.span);
-  return [0,1].some(i => [0,1].some(j =>
-    b.arms?.[j] && b.arms[j+2] &&
-    distance(a.arms[i],b.arms[j]) < tolerance && distance(a.arms[i+2],b.arms[j+2]) < tolerance));
+function conflicts(a,b) {
+  const scale = Math.min(a.span,b.span || a.span);
+  if (b.crown && distance(a.crown,b.crown)<.22*scale) return true;
+  const other = b.claims ?? b.arms;
+  return [0,1].some(i => [0,1].some(j => {
+    const elbow = other?.[j] && distance(a.arms[i],other[j])/scale;
+    const wrist = other?.[j+2] && distance(a.arms[i+2],other[j+2])/scale;
+    const shoulder = a.shoulders?.[i] && b.shoulders?.[j] &&
+      distance(a.shoulders[i],b.shoulders[j])/scale;
+    return (elbow != null && elbow < .08) || (wrist != null && wrist < .08) ||
+      (elbow != null && elbow < .16 && ((wrist != null && wrist < .16) ||
+        (shoulder != null && shoulder < .16)));
+  }));
 }
 
 function independentPoses(poses) {
-  return poses.filter((p,i) => p.arms?.length===4 && p.arms.every(Boolean) &&
-    !poses.some((q,j) => i!==j && sharesArm(p,q)));
+  return poses.filter((p,i) => p.crown?.[1]>0 && p.span>0 &&
+    p.arms?.length===4 && p.arms.every(Boolean) &&
+    (p.shoulders?.every(Boolean) || p.upperLinks?.every(Boolean)) &&
+    !poses.some((q,j) => i!==j && conflicts(p,q)));
 }
 
 // Resolve both directions against the same previous frame. A nearby new
@@ -160,16 +192,17 @@ export class Detector {
         continue;
       }
       track.rest=null;
-      if (!track.count) { track.held=0; track.partial=false; }
+      if (!track.count) { track.held=0; track.partial=false; track.inferredHead=false; }
       else track.held+=observed;
       track.partial ||= f.partial;
+      track.inferredHead ||= f.inferredHead;
       track.count++;
       const held = track.held;
       const sustained = held+1e-9>=holdSeconds && track.count>=6;
-      const observation = {points,held,sustained,partial:f.partial};
+      const observation = {points,held,sustained,partial:f.partial,inferredHead:f.inferredHead,level:f.level};
       active.push(observation);
       if (!track.latched && sustained) {
-        events.push({time,...observation,partial:track.partial}); track.latched=true;
+        events.push({time,...observation,partial:track.partial,inferredHead:track.inferredHead}); track.latched=true;
       }
     }
     return {event:events.length>0,events,active,visible:matched.length,partial:matched.some(({f}) => f.partial)};

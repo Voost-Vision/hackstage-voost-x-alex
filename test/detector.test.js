@@ -9,7 +9,7 @@ const high = {
   arms:[[164,140],[236,140],[224,85],[176,85]],
 };
 const open = {...high, arms:[[164,140],[236,140],[120,85],[280,85]]};
-const hidden = {...high, shoulders:[null,null]};
+const hidden = {...high, shoulders:[null,null], upperLinks:[true,true]};
 const lower = dy => ({...high, arms:high.arms.map(([x,y]) => [x,y+dy])});
 
 function sample(detector, poses, start=0, end=40) {
@@ -108,10 +108,16 @@ test('a missing frame cannot complete a release and rearm the same gesture', () 
   assert.equal(sample(detector,[high],25,45).length,0);
 });
 
-test('the crossing itself must clear the crown, even with both wrists above it', () => {
+test('the crossing, not just the wrists, must be at head level or above', () => {
   assert.ok(features(high).candidate);
+  for (const dy of [0,35,42,60,75,92]) {
+    const [event,...extra] = sample(new Detector(),[lower(dy)]);
+    assert.equal(event.time,1.2);
+    assert.equal(event.level,dy<=42?'above':'head');
+    assert.equal(extra.length,0);
+  }
   for (const [label,pose] of Object.entries({
-    chest: lower(150), face: lower(75), forehead: lower(42), barelyAbove: lower(35),
+    chest: lower(150), neck: lower(116),
     lowElbow: {...high,arms:[[164,187],[236,130],[224,58],[176,82]]},
     downward: {...high,arms:[[164,85],[236,85],[224,140],[176,140]]},
     vee: open,
@@ -121,7 +127,7 @@ test('the crossing itself must clear the crown, even with both wrists above it',
     farApart: {...hidden,arms:[[104,140],[296,140],[224,85],[176,85]]},
   })) {
     assert.equal(sample(new Detector(),[pose]).length,0,label);
-    assert.equal(sample(new Detector(),[{...pose,shoulders:[null,null]}]).length,0,label+' obscured');
+    assert.equal(sample(new Detector(),[{...pose,shoulders:[null,null],upperLinks:[true,true]}]).length,0,label+' obscured');
   }
   assert.equal(sample(new Detector(),[{...hidden,crown:null}]).length,0);
 });
@@ -145,10 +151,10 @@ test('camera geometry works in pixels across landscape, portrait and mirrored fr
     assert.equal(sample(new Detector(),visible).length,1);
     pose[11].visibility=.1;
     const one = fromLandmarks([pose],w,h);
-    assert.equal(sample(new Detector(),one)[0].partial,true);
+    assert.deepEqual(one,[]);
     pose[12]=null;
     const occluded = fromLandmarks([pose],w,h);
-    assert.equal(sample(new Detector(),occluded)[0].partial,true);
+    assert.deepEqual(occluded,[]);
     pose[13].visibility=.7;
     assert.equal(fromLandmarks([pose],w,h).length,0);
   }
@@ -157,18 +163,23 @@ test('camera geometry works in pixels across landscape, portrait and mirrored fr
 test('either bilateral face pair can anchor the crown, with a matching nose', () => {
   for (const [i,j] of [[2,5],[7,8]]) {
     const pose=landmarks();
-    pose[11]=pose[12]=pose[i]=pose[j]=null;
+    pose[i]=pose[j]=null;
     assert.equal(sample(new Detector(),fromLandmarks([pose],400,350)).length,1);
     pose[0].x=.9;
     assert.deepEqual(fromLandmarks([pose],400,350),[]);
   }
 });
 
-test('a lower X in camera landmarks is rejected even with an occluded torso', () => {
-  for (const dy of [42,75,150]) {
-    const pose=landmarks();
+test('both confident shoulder chains locate a covered face, including mirrored input', () => {
+  for (const mirror of [true,false]) for (const dy of [0,42,75,150]) {
+    const pose=landmarks(400,350,mirror);
     for (const i of [13,14,15,16]) pose[i].y+=dy/350;
-    assert.equal(sample(new Detector(),fromLandmarks([pose],400,350)).length,0);
+    for (const covered of [false,true]) {
+      if (covered) for (const i of [0,2,5,7,8]) pose[i].visibility=.1;
+      const events=sample(new Detector(),fromLandmarks([pose],400,350));
+      assert.equal(events.length,dy===150?0:1);
+      if (events.length) assert.equal(events[0].inferredHead,covered);
+    }
     pose[11]=pose[12]=null;
     assert.equal(sample(new Detector(),fromLandmarks([pose],400,350)).length,0);
   }
@@ -176,8 +187,8 @@ test('a lower X in camera landmarks is rejected even with an occluded torso', ()
 
 test('isolated limbs, cropped, nonfinite or low confidence landmarks cannot trigger', () => {
   for (const change of [
-    p => {p[0]=null;},
-    p => {p[2]=p[5]=p[7]=p[8]=null;},
+    p => {p[0]=null; p[12].visibility=.7;},
+    p => {p[2]=p[5]=p[7]=p[8]=null; p[11].y=.85;},
     p => {p[15].visibility=.2;},
     p => {p[14].presence=.1;},
     p => {p[13].x=-1;},
@@ -188,6 +199,20 @@ test('isolated limbs, cropped, nonfinite or low confidence landmarks cannot trig
     change(pose);
     assert.deepEqual(fromLandmarks([pose],400,350),[]);
   }
+});
+
+test('one visible arm or a second, even headless, claim precludes attribution', () => {
+  for (const upperLinks of [undefined,[true,false],[false,true]]) {
+    assert.equal(sample(new Detector(),[{...hidden,upperLinks}]).length,0);
+  }
+  for (const i of [13,14,15,16]) {
+    const complete=landmarks(), incomplete=[];
+    incomplete[i]={...complete[i]};
+    assert.deepEqual(fromLandmarks([complete,incomplete],400,350),[]);
+  }
+  const mixed = {...high,arms:[high.arms[1],high.arms[0],high.arms[3],high.arms[2]]};
+  assert.equal(sample(new Detector(),[mixed]).length,0);
+  assert.equal(sample(new Detector(),[high,{...lower(75),crown:[214,150]}]).length,0);
 });
 
 test('never join different people or count a shared arm twice', () => {
@@ -242,8 +267,9 @@ function frameFor({head=true,shoulders=true,upper=true,forearms=true}={}) {
   return frame;
 }
 
-test('synthetic pixels require a head and connected arms, even when shoulders are hidden', () => {
-  for (const missing of [{head:false},{upper:false},{forearms:false},{shoulders:false,upper:false}]) {
+test('synthetic pixels require body or head anchors and both connected arms', () => {
+  assert.equal(markerPoses(frameFor({head:false}))[0].inferredHead,true);
+  for (const missing of [{head:false,shoulders:false},{upper:false},{forearms:false},{shoulders:false,upper:false}]) {
     assert.deepEqual(markerPoses(frameFor(missing)),[]);
   }
   for(const shoulders of [true,false]) {

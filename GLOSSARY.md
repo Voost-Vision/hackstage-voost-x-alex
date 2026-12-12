@@ -1,6 +1,7 @@
 # Termeni
 
-- **Semn X** — un participant ridică brațele cât mai sus și își încrucișează antebrațele deasupra capului pentru a cere ajutor.
+- **Semn X** — intersecția antebrațelor aceluiași participant rămâne deasupra capului sau la nivelul lui cel puțin 1,2 s. Poate acoperi fața.
+- **Asociere ambiguă** — lipsește legătura unui braț cu corpul sau există repere revendicate de mai multe siluete. Sistemul se abține.
 - **Semnalare** — un moment propus operatorului pentru verificare.
 - **Zonă** — porțiunea văzută de cameră. Nu determină poziția exactă.
 - **Alarmă falsă** — semnalare rămasă fără un gest de referință disponibil în acea zonă și la acel moment. Include duplicate și zone greșite.
