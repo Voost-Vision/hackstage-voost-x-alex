@@ -571,9 +571,11 @@ function monitor() {
   }
 
   function halt(message, isError = false, reason = 'stop') {
-    session.pause();
+    const completed = !isError && reason==='stop' && phase==='playing';
+    if (completed) session.finish(session.elapsed());
+    else session.pause();
     if (isError) run?.error(message);
-    finishArchive(isError?'error':reason,!isError && reason==='stop' && phase==='playing');
+    finishArchive(isError?'error':reason,completed);
     release();
     clearFraming();
     context.clearRect(0, 0, canvas.width, canvas.height);

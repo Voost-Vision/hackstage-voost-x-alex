@@ -17,6 +17,8 @@ async function post(path, value, offset) {
   if (binary) headers['X-Offset'] = String(offset);
   const response = await fetch('/api/tests'+path, {
     method:'POST',headers,body:binary?value:JSON.stringify(value),mode:'same-origin',redirect:'error',
+    // Keep Origin on local POSTs in WebKit. No referrer is sent off-origin.
+    referrerPolicy:'same-origin',
     signal:AbortSignal.timeout(30000),
   });
   const result = await response.json();
@@ -154,7 +156,7 @@ export class ArchiveRun {
   }
   verdict(index, decision) {
     const event = this.report.events[index];
-    if (!event || this.disabled) return;
+    if (!event || this.disabled || this.report.archive_error) return;
     event.verdict = decision;
     event.reviewed_at = stamp();
     if (this.closing) {

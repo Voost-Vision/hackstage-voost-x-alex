@@ -206,3 +206,15 @@ test('refused writes, absent recorder and disabled uploads never display a false
   assert.equal(messages.at(-1),'failed');
   assert.equal(messages.includes('saved'),false);
 });
+
+test('a late review cannot hide a failed archive behind a pending verdict', async ()=>{
+  const states = [];
+  const run = new ArchiveRun({source:'demo',settings,elapsed:()=>1400,
+    notify:state=>states.push(state),request:async()=>{throw Error('space');}});
+  run.event({frame_ms:1350,shown_ms:1370});
+  await run.finish('ended',true);
+  assert.equal(states.at(-1),'failed');
+  await run.verdict(0,'verified');
+  assert.equal(states.at(-1),'failed');
+  assert.ok(!states.includes('saved'));
+});
