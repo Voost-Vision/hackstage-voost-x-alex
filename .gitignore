@@ -3,6 +3,8 @@ node_modules/
 *.key
 *.pem
 recordings/
+VoostX-Tests/
+*.part
 *.mp4
 *.mov
 *.webm

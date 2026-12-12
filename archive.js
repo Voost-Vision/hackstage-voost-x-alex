@@ -1,0 +1,213 @@
+const chunkSize = 2 * 1024 * 1024;
+const pendingLimit = 32 * 1024 * 1024;
+const stamp = () => new Date().toISOString();
+const reasons = {
+  space:'Spațiu insuficient pe disc', directory:'Director de arhivă indisponibil',
+  local:'Origine locală neautorizată', size:'Dimensiune neacceptată', busy:'Arhivă ocupată',
+  io:'Eroare de scriere pe disc', session:'Sesiune indisponibilă', offset:'Fragment neconfirmat',
+};
+
+export function isLaptop(origin, port = '8796') {
+  return origin === 'http://127.0.0.1:'+port || origin === 'http://localhost:'+port;
+}
+
+async function post(path, value, offset) {
+  const binary = offset !== undefined;
+  const headers = {'X-Voost-Archive':'1','Content-Type':binary?'application/octet-stream':'application/json'};
+  if (binary) headers['X-Offset'] = String(offset);
+  const response = await fetch('/api/tests'+path, {
+    method:'POST',headers,body:binary?value:JSON.stringify(value),mode:'same-origin',redirect:'error',
+    signal:AbortSignal.timeout(30000),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(reasons[result.error] || 'Cerere de arhivare refuzată');
+  return result;
+}
+
+function extension(file) {
+  const ext = file.name?.split('.').pop().toLowerCase();
+  return /^(mp4|m4v|mov|webm|ogv|ogg|mkv|avi|mpeg|mpg|3gp)$/.test(ext) ? ext : 'bin';
+}
+
+function recordingType() {
+  try {
+    return ['video/webm','video/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
+  } catch { return undefined; }
+}
+
+// Each run owns its queue, recorder and clock, even after the UI changes
+// source. At most one media slice is sent at a time, interleaved with JSON.
+export class ArchiveRun {
+  constructor({source, file, settings, elapsed, notify, request = post}) {
+    this.request = request;
+    this.elapsed = elapsed;
+    this.notify = notify;
+    this.bytes = this.pending = 0;
+    this.queue = this.media = Promise.resolve();
+    this.type = source==='camera' ? recordingType() : file?.type;
+    this.report = {version:1,source,started_at:stamp(),status:'interrupted',duration_ms:0,
+      settings:[settings],events:[],errors:[],interruptions:[],mime:this.type || null};
+    this.notify('pending','Se deschide arhiva…');
+    this.enqueue(async () => {
+      const result = await this.request('',{report:this.report,size:file?.size,
+        extension:file ? extension(file) : this.type==='video/mp4' ? 'mp4':'webm'});
+      if (!result.id) throw Error('Sesiune neconfirmată');
+      this.id = result.id;
+      this.progress();
+    });
+    if (source==='video') this.media = this.copy(file).then(()=>{
+      if (this.bytes===file.size) this.checkpoint();
+    });
+    this.timer = setInterval(()=>this.checkpoint(),5000);
+  }
+  progress() {
+    if (this.report.archive_error) return;
+    const text = this.closing ? 'Se finalizează' : this.recorder ? 'Înregistrare fără microfon' :
+      this.report.source==='video' && !this.originalSaved ? 'Copiere original' : 'Jurnal activ';
+    this.notify('pending',text,this.id,this.bytes);
+  }
+  error(message) {
+    this.report.errors.push({at_ms:this.elapsed(),message});
+  }
+  failed(message) {
+    if (!this.report.archive_error) {
+      this.report.archive_error = message;
+      this.error(message);
+      this.stopRecorder();
+    }
+    this.notify('failed',this.report.archive_error,this.id,this.bytes);
+  }
+  enqueue(work) {
+    this.queue = this.queue.then(work).catch(error=>{
+      this.failed(error instanceof TypeError || error.name==='TimeoutError' ?
+        'Conexiune cu arhiva întreruptă' : error.message);
+    });
+    return this.queue;
+  }
+  async copy(blob) {
+    for (let start=0; start<blob.size; start+=chunkSize) {
+      if (this.report.archive_error || this.cancelCopy) break;
+      await this.enqueue(async () => {
+        if (this.report.archive_error || this.cancelCopy) return;
+        const part = blob.slice(start,start+chunkSize);
+        const result = await this.request('/'+this.id+'/media',part,this.bytes);
+        if (result.bytes !== this.bytes + part.size || result.id !== this.id) throw Error('Fragment neconfirmat');
+        this.bytes = result.bytes;
+        if (this.report.source==='video' && this.bytes===blob.size) this.originalSaved = true;
+        this.progress();
+      });
+    }
+  }
+  camera(stream) {
+    if (this.closing || this.report.archive_error) return;
+    try {
+      if (!this.type) throw Error();
+      const video = new MediaStream(stream.getVideoTracks());
+      const recorder = new MediaRecorder(video,{mimeType:this.type});
+      recorder.ondataavailable = ({data}) => {
+        if (!data.size || this.report.archive_error) return;
+        if (this.pending+data.size > pendingLimit) {
+          this.failed('Discul nu ține pasul cu înregistrarea');
+          return;
+        }
+        this.pending += data.size;
+        this.media = this.media.then(()=>this.copy(data)).finally(()=>{ this.pending -= data.size; });
+      };
+      recorder.onerror = () => this.failed('Înregistrarea camerei a eșuat');
+      this.stopped = new Promise(resolve=>{
+        recorder.onstop = () => {
+          if (!this.closing && !this.report.archive_error) this.failed('Înregistrarea s-a oprit neașteptat');
+          resolve();
+        };
+      });
+      recorder.start(1000);
+      this.recorder = recorder;
+      this.recordStart = performance.now();
+      this.report.recording_started_at = stamp();
+      this.report.mime = recorder.mimeType;
+      this.progress();
+      this.checkpoint();
+    } catch { this.failed('Înregistrarea video nu este disponibilă în acest browser'); }
+  }
+  stopRecorder() {
+    if (!this.recorder || this.report.recording_duration_ms !== undefined) return;
+    this.report.recording_duration_ms = Math.round(performance.now()-this.recordStart);
+    try {
+      if (this.recorder.state !== 'inactive') this.recorder.stop();
+    } catch { this.failed('Oprirea înregistrării a eșuat'); }
+  }
+  setting(config) {
+    if (this.closing) return;
+    const history = this.report.settings;
+    // Keep the last slider position in each short burst. Each event also
+    // carries the exact crop and settings in force at detection.
+    if (history.length>1 && config.at_ms-history.at(-1).at_ms<100) history.pop();
+    history.push(config);
+  }
+  event(event) {
+    if (this.closing) return;
+    if (this.recordStart !== undefined) {
+      event.recording_ms = Math.round(performance.now()-this.recordStart);
+    }
+    this.report.events.push(event);
+    this.checkpoint();
+  }
+  verdict(index, decision) {
+    const event = this.report.events[index];
+    if (!event || this.disabled) return;
+    event.verdict = decision;
+    event.reviewed_at = stamp();
+    if (this.closing) {
+      this.notify('pending','Se salvează verdictul…',this.id,this.bytes);
+      return this.done.then(()=>this.write(true));
+    }
+    return this.checkpoint();
+  }
+  checkpoint() {
+    if (this.closing || this.scheduled) return;
+    this.scheduled = true;
+    return this.write(false);
+  }
+  write(final) {
+    return this.enqueue(async () => {
+      this.scheduled = false;
+      if (!this.id || (!final && this.closing)) return;
+      if (!final) this.report.duration_ms = this.elapsed();
+      const result = await this.request('/'+this.id+(final?'/finish':'/report'),
+        {report:this.report,bytes:this.bytes});
+      if (!final) return;
+      if (result.archive !== 'saved' || result.id !== this.id || result.bytes !== this.bytes) {
+        this.failed('Arhivă incompletă');
+        return;
+      }
+      this.notify('saved',result.status==='complete'?'Salvat · complet':'Salvat · întrerupt',this.id,this.bytes);
+    });
+  }
+  finish(reason, complete = false) {
+    if (reason==='disabled') {
+      this.disabled = true;
+      this.cancelCopy = this.report.source==='video';
+    }
+    if (this.closing) return this.done;
+    this.closing = true;
+    clearInterval(this.timer);
+    Object.assign(this.report,{ended_at:stamp(),reason,status:complete?'complete':'interrupted',duration_ms:this.elapsed()});
+    this.progress();
+    this.stopRecorder();
+    this.done = this.flush();
+    return this.done;
+  }
+  async flush() {
+    if (this.recorder) {
+      let timeout;
+      await Promise.race([this.stopped,new Promise(resolve=>{
+        timeout = setTimeout(()=>{ this.failed('Ultimul fragment video nu a sosit'); resolve(); },10000);
+      })]);
+      clearTimeout(timeout);
+    }
+    await this.media;
+    if (this.cancelCopy && !this.originalSaved) this.failed('Copiere oprită înainte de final');
+    else if (this.report.source!=='demo' && !this.bytes) this.failed('Sursa video nu a fost salvată');
+    await this.write(true);
+  }
+}

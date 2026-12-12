@@ -5,6 +5,8 @@
 - **Semnalare** — un moment propus operatorului pentru verificare.
 - **Zoom digital** — decupajul de 1–12× ales din sursă pentru analiză și afișare.
 - **Claritate** — intensitatea 0–100 a filtrului live și a estimării AI pe cadru fix. Afectează numai imaginea de verificare.
+- **Probă** — o rulare pornită în aplicație, până la final, oprire, resetare sau schimbarea sursei.
+- **Arhivă locală** — jurnalul unei probe și, în funcție de sursă, fișierul original sau înregistrarea camerei fără microfon. Rămâne în directorul de pe laptop.
 - **Zonă** — porțiunea văzută de cameră. Nu determină poziția exactă.
 - **Alarmă falsă** — semnalare rămasă fără un gest de referință disponibil în acea zonă și la acel moment. Include duplicate și zone greșite.
 - **Gest ratat** — gest de referință fără o semnalare asociată.

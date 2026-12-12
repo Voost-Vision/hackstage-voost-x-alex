@@ -26,6 +26,15 @@ nav button{background:transparent;border-color:transparent;color:var(--muted)}
 nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:#3a4b39}
 .primary{color:#152008;background:var(--lime);border-color:transparent}
 .primary:hover{background:#d6ff9d}
+#archive{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:6px 20px;margin:0 0 16px;padding:12px 18px;border:1px solid #384932;background:#141d16;border-radius:14px}
+#archive label{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;font-size:14px}
+#saveTests{margin:0;width:20px;height:20px;accent-color:var(--lime);flex:none}
+#saveTests:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+#saveInfo{margin:0;font-size:13px;color:#c1cdc4}
+#archiveStatus{grid-column:1/-1;overflow-wrap:anywhere;font:13px/1.6 var(--mono)}
+#archiveStatus:empty{display:none}
+#archiveStatus [data-state=saved]{color:var(--lime)}
+#archiveStatus [data-state=failed]{color:var(--amber);font-weight:bold}
 .layout,.notes{display:grid;grid-template-columns:minmax(0,2.25fr) minmax(310px,1fr);gap:20px}
 .monitor,aside,dialog{background:var(--panel);border-radius:19px;border:1px solid var(--line);overflow:hidden}
 .monitor,aside{display:flex;flex-direction:column}
@@ -111,6 +120,8 @@ form{margin-top:18px;gap:10px;justify-content:end;flex-wrap:wrap}
 #processing{display:block;margin-top:12px;color:var(--lime)}
 [hidden]{display:none!important}
 @media(max-width:940px){
+  #archive{grid-template-columns:minmax(0,1fr);gap:4px;padding:6px 12px 10px}
+  #saveInfo,#archiveStatus{font-size:12px}
   .layout,.notes{grid-template-columns:minmax(0,1fr);gap:16px}
   .intro{flex-direction:column;align-items:start;margin:21px 0 16px}
   #items{flex:auto}

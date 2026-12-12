@@ -4,6 +4,7 @@ import { makeCameraModel } from './vision.js';
 import { Framing, pointInImage, drawVideoFrame, drawOverview, cameraZoom } from './zoom.js';
 import { captureDetail, signalRegion, DetailPanel } from './detail.js';
 import { LiveClarity } from './clarity.js';
+import { ArchiveRun, isLaptop } from './archive.js';
 
 export { drawVideoFrame };
 
@@ -88,6 +89,7 @@ function monitor() {
   const sourceFrame = document.createElement('canvas');
   const raw = sourceFrame.getContext('2d', {willReadFrequently:true});
   const clarity = byId('clarity'), original = byId('liveOriginal'), live = new LiveClarity();
+  clarity.value = '100';
   let compareOriginal = false;
   const video = byId('video'), progress = document.querySelector('progress');
   const play = byId('play'), stop = byId('stop'), device = byId('device');
@@ -95,7 +97,12 @@ function monitor() {
   const framingBar = byId('framing'), overview = byId('overview'), zoom = byId('zoom');
   const deviceZoom = byId('cameraZoom'), detail = new DetailPanel(byId);
   const buttons = {demo: byId('demo'), camera: byId('camera'), video: byId('load')};
-  let session, detector, mode, reviewing, model, url;
+  const archive = byId('archive'), saveTests = byId('saveTests');
+  const local = isLaptop(location.origin,archive.dataset.archivePort);
+  const pendingRuns = new Set();
+  archive.hidden = !local;
+  saveTests.checked = local;
+  let session, detector, mode, reviewing, model, url, selectedFile, run;
   let phase, raf, generation = 0, lastSample, lastMediaTime, lastFresh;
   let adjusting = false;
   const framing = new Framing(() => {
@@ -103,6 +110,7 @@ function monitor() {
     detector = new Detector();
     detail.clear();
     if (!framing.width) return;
+    run?.setting(configuration());
     const {w, h} = framing.crop;
     const cropped = framing.zoom > 1;
     zoom.value = framing.zoom;
@@ -118,6 +126,47 @@ function monitor() {
   });
   video.muted = true;
   video.playsInline = true;
+
+  function configuration() {
+    return {at_ms:session.elapsed(),hold_ms:holdSeconds*1000,zoom:framing.zoom,
+      camera_zoom:cameraZoom(video.srcObject?.getVideoTracks()[0])?.value ?? null,
+      crop:framing.width ? framing.crop : null,source_width:framing.width || (mode==='demo'?960:null),
+      source_height:framing.height || (mode==='demo'?540:null),clarity:clarity.valueAsNumber,original:compareOriginal};
+  }
+
+  function beginArchive() {
+    if (!local || !saveTests.checked) return;
+    byId('archiveLabel').textContent = 'Arhivare locală pornită';
+    const current = session, source = labels[mode], list = byId('archiveStatus');
+    const entry = document.createElement('div');
+    list.prepend(entry);
+    run = new ArchiveRun({source:mode,file:selectedFile,settings:configuration(),elapsed:()=>current.elapsed(),
+      notify(state,text,id,bytes) {
+        entry.dataset.state = state;
+        entry.textContent = source+' · '+(state==='failed'?'Salvare eșuată · ':'')+text+
+          (id?' · '+id.slice(-8):'')+(bytes?' · '+bytes.toLocaleString('ro-RO')+' octeți':'');
+        for (const previous of [...list.children].slice(3)) {
+          if (previous.dataset.state!=='pending') previous.remove();
+        }
+      }});
+  }
+
+  function finishArchive(reason, complete = false) {
+    const previous = run;
+    if (!previous || previous.closing) return;
+    pendingRuns.add(previous);
+    previous.finish(reason,complete).finally(()=>pendingRuns.delete(previous));
+  }
+
+  saveTests.onchange = () => {
+    const enabled = saveTests.checked;
+    if (!enabled) {
+      for (const previous of pendingRuns) previous.finish('disabled');
+      finishArchive('disabled');
+      run = null;
+    }
+    byId('archiveLabel').textContent = enabled ? 'Arhivare de la următoarea probă' : 'Arhivare oprită';
+  };
 
   function factorLabel(value) {
     return value.toLocaleString('ro-RO', {maximumFractionDigits: 2}) + '×';
@@ -149,6 +198,7 @@ function monitor() {
     original.setAttribute('aria-pressed', String(showOriginal));
     byId('strength').textContent = clarity.value;
     if (mode === 'demo' || !framingBar.hidden) displayFrame();
+    run?.setting(configuration());
   }
   clarity.oninput = () => changeClarity(false);
   original.onclick = () => changeClarity(!compareOriginal);
@@ -229,8 +279,10 @@ function monitor() {
     detector = new Detector();
     detail.clear();
     showCameraZoom(track);
+    run?.setting(configuration());
     const confirmed = cameraZoom(track)?.value;
     if (confirmed === undefined || Math.abs(confirmed - requested) > .001) {
+      run?.error('Zoom cameră neconfirmat');
       byId('cameraFactor').textContent += ' · cerere neconfirmată';
     }
   };
@@ -316,7 +368,7 @@ function monitor() {
     ctx.restore();
   }
 
-  function flag(frame, {points, partial, inferredHead, level}, sampledAt) {
+  function flag(frame, {points, partial, inferredHead, level, held}, sampledAt) {
     const card = document.createElement('button');
     card.className = 'event';
     const snapshot = capture(sourceFrame);
@@ -348,11 +400,15 @@ function monitor() {
     };
     items.prepend(card);
     session.shown(frame, sampledAt);
+    card.dataset.event = String(session.events.length-1);
+    run?.event({...session.events.at(-1),level,inferredHead,partial,held_ms:Math.round(held*1000),
+      settings:configuration(),verdict:null});
     counts();
   }
 
   review.onclose = () => {
     if (reviewing && ['verified','dismiss'].includes(review.returnValue)) {
+      run?.verdict(Number(reviewing.dataset.event),review.returnValue);
       reviewing.remove();
       counts();
       (items.firstElementChild || (play.hidden ? stop : play)).focus({preventScroll: true});
@@ -408,7 +464,10 @@ function monitor() {
           }
           updateTime(frame);
         } else if (time - lastFresh > 900) {
-          if (!framingBar.hidden) clearFraming();
+          if (!framingBar.hidden) {
+            run?.error('Imagine întreruptă');
+            clearFraming();
+          }
           indicate('Imagine întreruptă', 'Nu sunt disponibile cadre noi', true);
           context.clearRect(0, 0, canvas.width, canvas.height);
         }
@@ -434,7 +493,10 @@ function monitor() {
     model = null;
   }
 
-  function reset(source, file) {
+  function reset(source, file, reason='source-change') {
+    session?.pause();
+    finishArchive(reason);
+    run = null;
     release();
     detail.clear();
     clearFraming();
@@ -445,6 +507,7 @@ function monitor() {
       url = null;
     }
     mode = source;
+    selectedFile = mode==='video' ? file ?? selectedFile : undefined;
     session = new Session(mode);
     detector = new Detector();
     lastSample = lastMediaTime = -Infinity;
@@ -488,22 +551,29 @@ function monitor() {
 
   function finish(ms) {
     session.finish(ms);
+    finishArchive('ended',true);
     release();
     updateTime(ms);
     controls('finished');
     indicate('Redare încheiată', 'Verifică lista de semnale');
   }
 
-  function pause() {
+  function pause(reason='pause') {
     session.pause();
+    if (run) {
+      run.report.interruptions.push({reason,at_ms:session.elapsed()});
+      run.checkpoint();
+    }
     cancelAnimationFrame(raf);
     video.pause();
     controls('paused');
     indicate('Pauză', 'Analiză suspendată');
   }
 
-  function halt(message, isError = false) {
+  function halt(message, isError = false, reason = 'stop') {
     session.pause();
+    if (isError) run?.error(message);
+    finishArchive(isError?'error':reason,!isError && reason==='stop' && phase==='playing');
     release();
     clearFraming();
     context.clearRect(0, 0, canvas.width, canvas.height);
@@ -535,6 +605,7 @@ function monitor() {
   async function start() {
     if (phase === 'loading' || phase === 'playing') return;
     if (phase === 'finished' || phase === 'stopped') reset(mode);
+    if (phase !== 'paused') beginArchive();
     const token = generation;
     if (mode !== 'demo') {
       controls('loading');
@@ -552,6 +623,7 @@ function monitor() {
             return;
           }
           video.srcObject = stream;
+          run?.camera(stream);
           showCameraZoom(stream.getVideoTracks()[0]);
           stream.getVideoTracks()[0].onended = () => {
             if (token === generation) fail('Camera s-a deconectat. Verifică dispozitivul și repornește camera.');
@@ -586,11 +658,16 @@ function monitor() {
     notice();
     controls('playing');
     session.start();
+    if (run) {
+      run.report.analysis_started_at ??= new Date().toISOString();
+      run.setting(configuration());
+      run.checkpoint();
+    }
     tick();
   }
 
   play.onclick = () => phase === 'playing' ? pause() : start();
-  byId('restart').onclick = () => { reset(mode); start(); };
+  byId('restart').onclick = () => { reset(mode,undefined,'restart'); start(); };
   buttons.demo.onclick = () => { if (mode !== 'demo') reset('demo'); };
   buttons.camera.onclick = () => { if (mode !== 'camera') reset('camera'); };
   buttons.video.onclick = () => byId('file').click();
@@ -619,12 +696,12 @@ function monitor() {
   };
   function suspend() {
     if (!['playing','loading'].includes(phase)) return;
-    if (mode === 'camera') halt('Camera a fost oprită când ai părăsit pagina.');
-    else if (phase === 'playing') pause();
+    if (mode === 'camera') halt('Camera a fost oprită când ai părăsit pagina.',false,'hidden');
+    else if (phase === 'playing') pause('hidden');
     else fail('Încărcare întreruptă. Apasă „Pornește” pentru a relua.');
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); });
-  window.addEventListener('pagehide', suspend);
+  window.addEventListener('pagehide', () => { suspend(); finishArchive('pagehide'); });
   reset('demo');
 }
 

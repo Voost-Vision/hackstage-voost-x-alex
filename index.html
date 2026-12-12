@@ -26,6 +26,13 @@
         <input id="file" type="file" accept="video/*" hidden>
       </nav>
     </div>
+    <section id="archive" data-archive-port="8796" hidden aria-label="Arhiva probelor de pe laptop">
+      <label><input id="saveTests" type="checkbox" checked autocomplete="off" aria-describedby="saveInfo">
+        <strong id="archiveLabel">Arhivare locală pornită</strong>
+      </label>
+      <p id="saveInfo">La pornire salvăm pe laptop jurnalul JSON și originalul video integral, inclusiv sunetul existent, sau înregistrăm camera fără microfon până la oprire. Demo salvează doar jurnalul. Folosește probe cu acord. Debifează pentru a opri salvarea. Fișierele deja scrise rămân în Documents/VoostX-Tests.</p>
+      <div id="archiveStatus" role="status" aria-live="polite"></div>
+    </section>
     <div class="layout">
       <section class="monitor" aria-label="Monitor">
         <div class="overlay"><span id="source">SCENA NORD · SIMULARE</span><time id="clock">00:00</time></div>
@@ -99,7 +106,7 @@
         <p>Contează locul unde se intersectează antebrațele aceleiași persoane. Un X la piept, un V, aplauzele și brațele suprapuse ale unor persoane diferite se exclud.</p>
         <p>Când fața e acoperită, poziția capului se poate estima din umeri. O imagine incompletă poate ascunde un gest.</p>
       </div>
-      <div><h3>Confidențialitate</h3><p>Folosește doar imagini sintetice sau voluntari cu acord. Cadrele semnalate rămân în memorie până la închidere, resetare sau schimbarea sursei. Exportul nu include imagini.</p></div>
+      <div><h3>Confidențialitate</h3><p>Folosește doar imagini sintetice sau voluntari cu acord. Exportul anonim nu include imagini. Arhivarea automată se aplică numai în interfața locală de pe laptop. Pe telefon prin HTTPS nu se salvează probe.</p></div>
     </div>
     <footer>VOOST VISION &nbsp; / &nbsp; HACKSTAGE 2026 <span>Prototip · Fără identificare sau intervenții automate</span></footer>
   </main>
