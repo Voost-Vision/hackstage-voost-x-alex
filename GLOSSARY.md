@@ -9,9 +9,10 @@
 - **Continuitate** — legătura dintre observațiile aceleiași posturi. Timpul lipsă nu se adună. După mai mult de 0,45 s fără asociere, măsurarea reîncepe.
 - **Semnalare** — un moment propus operatorului pentru verificare. Menținerea aceluiași X nu generează o semnalare la fiecare cadru.
 - **Model de postură** — opțiunea prin care se estimează articulațiile. Pe laptopul local, „Automat” încearcă Heavy pentru o persoană, iar „Full GPU” analizează un prim-plan oglindit. „Heavy GPU · grup” și „Lite CPU” caută cel mult patru posturi. Pe mobil, Lite este alegerea inițială.
+- **Reperele degetelor din Pose** — poziții estimate odată cu brațele, în același cadru. În prim-plan pot susține o semnalare automată când ambele coate și încheieturi sunt măsurate, chiar dacă unele scoruri sunt mai mici. Sunt independente de „Mâini live”.
 - **Schelet** — desen opțional al posturii, independent de „Mâini live”. Turcoaz continuu indică repere clare, iar chihlimbar punctat indică incertitudine. Desenul nu confirmă apartenența brațelor la aceeași persoană.
 - **Mâini live** — marcaje temporare pentru cel mult două mâini. Când scheletul este ascuns, pot apărea și segmentele brațelor. „Pumn”, „Palmă deschisă” și „Mână” descriu imaginea și nu declanșează semnalări.
-- **Indiciu** — cadru care merită privit de operator pe baza palmelor sau a contururilor mânecilor. Butonul de lângă ceas duce la cel mai recent indiciu. Aceste cadre rămân separate de lista și exportul semnalărilor.
+- **Indiciu** — cadru propus pentru verificare manuală pe baza palmelor sau a contururilor mânecilor. În prim-plan, două mâini ridicate detectate separat de Pose pot sugera un X chiar dacă poziția coatelor este incertă. Butonul galben de lângă ceas duce la cel mai recent indiciu. Indiciile nu generează semnalări automate și nu se exportă.
 - **Cadru individual** — încadrare pentru o singură persoană, cu lateralele decupate și zona analizată indicată în verde în miniatură.
 - **Pregătirea modelului** — încărcarea modelului și prima analiză de probă. Pe laptopul local, „Automat” și „Full GPU” o fac înainte de a cere acces la cameră.
 - **REC** — înregistrarea camerei fără microfon. Cronometrul pornește odată cu înregistrarea, care poate începe înainte de analiza X.

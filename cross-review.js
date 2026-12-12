@@ -16,6 +16,17 @@ const valid = p => Number.isFinite(p?.x) && Number.isFinite(p.y) &&
 const visible = (p,c) => valid(p) && p.visibility>=c && (p.presence??1)>=c;
 const midpoint = (a,b) => [(a[0]+b[0])/2,(a[1]+b[1])/2];
 
+// Missing joints and merged wrists are common during occlusion. Only
+// confident Pose measurements can contradict a hand-only projection.
+function clearRelease(pose,width,height) {
+  if (![11,12,15,16].every(i=>visible(pose?.[i],.8))) return false;
+  const [a,b,u,v]=[11,12,15,16].map(i=>[pose[i].x*width,pose[i].y*height]);
+  if (u[1]>a[1] && v[1]>b[1]) return true;
+  return [13,14].every(i=>visible(pose[i],.8)) &&
+    (pose[13].x-pose[14].x)*(a[0]-b[0])>0 &&
+    (u[0]-v[0])*Math.sign(a[0]-b[0])>.12*distance(a,b);
+}
+
 function candidate(pose,palms,px) {
   if (![11,12].every(i=>visible(pose[i],.78)) ||
       ![13,14].every(i=>visible(pose[i],.62)) || !visible(pose[0],.6)) return null;
@@ -130,7 +141,8 @@ export class ReviewEpisodes {
       // Capture this episode for delayed replies. Preserve the start of
       // a release in the next frame only if Pose actually saw both arms.
       if (row.latest && arms.every(Boolean)) row.latest.nextArms=ms;
-      row.latest={shoulders:[a,b],elbows:arms.slice(0,2),episode:row.episode};
+      row.latest={shoulders:[a,b],elbows:arms.slice(0,2),episode:row.episode,
+        released:clearRelease(pose,width,height)};
       bodies.push(row.latest);
     }
     const review=(points,trigger,automatic=false)=>{
@@ -145,6 +157,8 @@ export class ReviewEpisodes {
           points.shoulders?.[i] && distance(p,points.shoulders[i])<1e-6));
         if (matches.length!==1 || automatic) return false;
         body=matches[0];
+        // Use the capture frame, even when the worker replies after Pose moved on.
+        if (!trigger && body.released) return false;
       }
       return this.observe(ms,points,trigger,automatic,body?.episode,body?.nextArms);
     };
@@ -207,14 +221,15 @@ export class CrossReview {
     const evidence=primary ? null : raisedHands(poses,hands,width,height);
     // Pose can observe a complete release between two worker samples.
     // Rearm the clock, leaving the decision to show a new card to the episode.
-    if (evidence) {
+    const conflict=primary || clearRelease(poses[0],width,height);
+    if (evidence && !conflict) {
       if (this.lastRaised!==null && time-this.lastRaised+1e-9>=.85) this.hold.reset();
       this.lastRaised=time;
     }
     const hint=this.hold.observe(evidence && {
       shoulders:evidence.shoulders.map(xy), wrists:evidence.wrists.map(xy),
       cross:xy(evidence.cross), s:evidence.s,
-    },time,primary);
+    },time,conflict);
     if (hit || !evidence) return hit;
     if (hint || !this.activePoints) {
       this.activePoints={shoulders:evidence.shoulders,wrists:evidence.wrists};

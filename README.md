@@ -50,6 +50,8 @@ Pentru alegerea modelului, aplicația consideră „laptop local” un browser d
 
 Dacă modelul GPU nu pornește, aplicația afișează motivul și încearcă Lite CPU. Dacă nici Lite nu pornește, verifică instalarea cu `npm run setup`. O eroare GPU în timpul analizei întrerupe proba și selectează Lite pentru repornire. Selectorul este blocat în timpul pregătirii, analizei și pauzei. Pentru a-l schimba, oprește camera, lasă redarea să se încheie sau selectează din nou fișierul.
 
+În **Automat · laptop**, după ce a văzut o persoană bine încadrată, modelul poate rămâne fixat pe o siluetă mică la marginea imaginii. După trei analize consecutive în această situație, aplicația încearcă să reia căutarea, cel mult o dată pe secundă. Poate pierde gestul între timp.
+
 ## Cum faci o probă
 
 1. **Demo**. Apasă „Pornește” și urmărește secvența de un minut. Scena Nord este o zonă fictivă. Detectorul citește reperele colorate din pixelii animației. Poți pune pauză sau relua de la început.
@@ -119,8 +121,17 @@ După un marcaj, aplicația rezumă cadrele analizate în ultimele 10 secunde de
 ### Cum citești rezultatul
 
 - **Semnalările automate** cer antebrațe de la aceeași postură, o intersecție la nivelul capului sau deasupra, cel puțin 1,2 s de gest observat și minimum șase observații acceptate. „X în observare” arată că măsurarea a început. Un X menținut poate rămâne pe ecran după semnalare, fără să genereze un eveniment la fiecare cadru.
-- **De analizat separat** afișează indicii pentru operator. Butonul galben de lângă ceas arată câte indicii sunt disponibile. Apasă-l pentru a ajunge la cel mai recent card, apoi deschide-l pentru a verifica imaginea originală. Aplicația compară direcția celor două palme cu poziția coatelor din același cadru. Separat, la o singură postură, contururile mânecilor pot susține un indiciu dacă se văd umerii, coatele și cel puțin o încheietură compatibilă. Ambele verificări cer minimum 1,2 s de observații. Imaginea originală se verifică manual. Indiciile nu generează semnalări și rămân în afara arhivei și exportului. Dacă apare o semnalare automată pentru același gest, aceasta poate înlocui indiciul. Comutarea pe **Original** sau oprirea **Mâini live** suspendă verificările suplimentare.
+- **De analizat separat** cuprinde indicii pentru verificare manuală. Apasă butonul galben de lângă ceas pentru a ajunge la cel mai recent indiciu, apoi alege **Vezi originalul**. Verifică dacă ambele brațe aparțin aceleiași persoane. Indiciile rămân în afara arhivei și a exportului. O semnalare automată pentru același gest poate înlocui indiciul.
 - Dacă două persoane se suprapun, imaginea tremură ori mânecile au culoarea fundalului, sunt posibile ratări și atribuiri greșite. Un X din decor poate păcăli analiza de contur. Verifică traseul fiecărui braț până la umăr pe imaginea originală. O probă fără semnal nu exclude prezența gestului.
+
+### Cum se verifică un X în prim-plan
+
+Pe laptop, în **Cameră** și **Video local**, cu **Automat** sau **Full GPU** activ pentru o singură persoană, ambele verificări cer cel puțin **1,2 s și 6 observații acceptate**.
+
+- **Semnalare automată.** Dacă modelul de postură (Pose) vede clar umerii și măsoară ambele coate și încheieturi, dar unele scoruri sunt prea mici pentru verificarea obișnuită, aplicația verifică și direcția a cel puțin două degete de la fiecare mână. Folosește reperele Pose din același cadru, chiar și cu **Mâini live** oprit. Degetele nu pot înlocui o articulație lipsă.
+- **Posibil X · verifică mâinile.** Când poziția coatelor este incertă, modelul separat **Mâini live** poate detecta două mâini ridicate. Dacă orientarea lor sugerează un X la nivelul capului sau deasupra și se văd clar umerii, apare doar un indiciu. Pentru un singur astfel de indiciu, butonul galben arată „1 posibil X · verifică”.
+
+Alte indicii pot apărea când direcția palmelor se potrivește cu poziția coatelor sau când contururile mânecilor susțin un X la o singură postură cu umerii, coatele și cel puțin o încheietură vizibile. Aceste verificări cer minimum 1,2 s. **Original** și dezactivarea **Mâini live** suspendă verificările pentru indicii.
 
 ## Arhiva probelor de pe laptop
 
@@ -159,13 +170,13 @@ Serverul scrie jurnalul prin înlocuire atomică, la evenimente, periodic la 5 s
 
 ## Ce urmărește detectorul
 
-Contează intersecția din interiorul celor două antebrațe. Pentru cameră și fișiere video cerem două lanțuri umăr–cot–încheietură plauzibile din aceeași poziție MediaPipe. Când lipsesc reperele feței folosim doi umeri aproximativ orizontali, cu încredere ridicată pentru toate cele șase articulații. Distanța dintre umeri estimează scara și poziția capului. În demo, liniile colorate pot confirma legătura brațelor și când mulțimea acoperă marcajele umerilor. La finalul simulării apare și un X peste față.
+Contează intersecția din interiorul celor două antebrațe. Pentru cameră și fișiere video cerem două lanțuri umăr–cot–încheietură plauzibile din aceeași poziție MediaPipe. Când lipsesc reperele feței, folosim doi umeri aproximativ orizontali. Verificarea obișnuită cere atunci scoruri ridicate pentru toate cele șase articulații. În prim-plan se aplică și verificarea cu reperele degetelor descrisă mai sus. Distanța dintre umeri estimează scara și poziția capului. În demo, liniile colorate pot confirma legătura brațelor și când mulțimea acoperă marcajele umerilor. La finalul simulării apare și un X peste față.
 
 Verificăm continuitatea fiecărui braț de la umăr până la încheietură. Când sunt clare, șoldurile susțin orientarea trunchiului. Reperele degetului mic, arătătorului și degetului mare ajută la verificarea legăturii mâinii cu încheietura. Cel puțin două repere oferă o aproximare a poziției mâinii, fără contur precis al palmei. Un pumn închis sau degete ascunse sunt acceptabile dacă brațele sunt clare. Nu se identifică automat ceasuri, inele ori unghii.
 
 ### Cum se măsoară continuitatea
 
-La cameră și video, analiza preia cel mai recent cadru prezentat, de cel mult 15 ori pe secundă. Dacă browserul nu oferă `requestVideoFrameCallback`, aplicația se bazează pe avansul ceasului video, care poate ascunde un blocaj. Două cadre distincte pot arăta identic. Indicatorul „analize/s” măsoară ritmul analizelor pe o fereastră de până la două secunde. „Lent” avertizează că, la acest ritm, cele șase observații ar necesita mai mult de 1,2 s.
+La cameră și video, analiza preia cel mai recent cadru prezentat, de cel mult 15 ori pe secundă. În **Video local**, la redare continuă, aplicația alege cel mult un cadru din fiecare interval de **80 ms** măsurat pe durata fișierului. Intervalele ratate se sar. Dacă browserul nu oferă `requestVideoFrameCallback`, aplicația se bazează pe avansul ceasului video, care poate ascunde un blocaj. Două cadre distincte pot arăta identic. Indicatorul „analize/s” măsoară ritmul analizelor pe o fereastră de până la două secunde. „Lent” avertizează că, la acest ritm, cele șase observații ar necesita mai mult de 1,2 s.
 
 Cronometrul adună doar intervalele dintre observații consecutive compatibile. Cadrele cu același marcaj de timp și intervalele neobservate nu adaugă timp. După o pauză scurtă în detecție, schimbarea poziției, scării sau formei brațelor poate anula progresul. După mai mult de 0,45 s fără o asociere validă, măsurarea reîncepe de la zero. Dacă două posturi par să împartă aceeași articulație, detectorul poate respinge asocierea chiar și când una dintre posturi este incompletă.
 
@@ -210,6 +221,7 @@ Acesta este un prototip pentru probe controlate. O persoană poate dansa făcân
 
 Fișele publicate de LiteRT Community pentru [Pose Lite](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite), [Heavy](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Heavy), [Full](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Full) și [Gesture Recognizer](https://huggingface.co/litert-community/MediaPipe-GestureRecognizer) indică Apache-2.0. Sursele efective sunt fișierele Google din tabel. Verificarea SHA-256 confirmă versiunea descărcată. Nu am comparat octet cu octet pachetele Google cu cele din fișele LiteRT. Pentru arhitectură și datele de antrenare consultă [fișa BlazePose GHUM 3D](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf).
 
+- **Verificarea în prim-plan** a fost documentată cu ajutorul Codex pe baza codului și a testelor cu repere sintetice din proiect. Aceste teste nu măsoară câte gesturi sunt ratate în condiții reale.
 - **Postură și mâini**. Codex a contribuit la selecția Heavy, revenirea la Lite, afișarea celor 21 de puncte pe mână și testele sintetice. [vision.js](vision.js) configurează căutarea posturii cu pragul 0,32 în prim-plan și 0,50 în modurile pentru cel mult patru persoane. [hands-worker.js](hands-worker.js) folosește 0,35 pentru detectarea mâinilor și 0,40 pentru prezență. Etichetele „Pumn” și „Palmă deschisă” cer un scor de cel puțin 0,65. [skeleton.js](skeleton.js) folosește reperele Pose existente, fără alt model. În cadrul brut, verificarea mâinilor asociază `Left` cu brațul 11–13–15 și `Right` cu brațul 12–14–16. Vezi [schimbarea convenției de etichetare în MediaPipe](https://github.com/google-ai-edge/mediapipe/commit/ed0c8d8). Etichetele pot fi incerte când mâinile se acoperă. Codex a verificat prin rulări locale separarea indiciilor, afișarea scheletului și navigarea la cel mai recent indiciu.
 - **Harta de mișcare, versiunea 2**. Un agent Codex cu GPT-6.3 Astra a adăugat estimarea pe o fereastră scurtă și teste de stabilitate la schimbarea direcției. Verificarea se face cu `node --test test/motion.test.mjs test/motion-stability.test.mjs`, pe repere sintetice. Se păstrează sursele și dependențele versiunii 1.
 - **Harta de mișcare, versiunea 1**. La cererea lui Alex din 12 decembrie 2026, doi agenți Codex cu GPT-6.3 Astra au creat separat pentru acest proiect comparația mișcării, panoul și probele sintetice. Codex a integrat contribuțiile și a verificat lupa și prioritatea pe coordonate sintetice cu `node --test test/motion.test.mjs`. Harta folosește reperele Pose existente și Canvas 2D, fără model, bibliotecă, licență externă sau set de date suplimentar. Aceste teste nu măsoară performanța în mulțimi reale.
