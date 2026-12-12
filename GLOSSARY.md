@@ -3,6 +3,7 @@
 - **Semn X** — intersecția antebrațelor aceluiași participant rămâne deasupra capului sau la nivelul lui cel puțin 1,2 s. Poate acoperi fața.
 - **Asociere ambiguă** — lipsește legătura unui braț cu corpul sau există repere revendicate de mai multe siluete. Sistemul se abține.
 - **Semnalare** — un moment propus operatorului pentru verificare.
+- **Marcaj manual** — momentul din înregistrare când apeși „Am făcut X”, chiar dacă detectorul nu semnalează nimic. Este o indicație pentru revizuirea filmării și se păstrează separat de semnalări.
 - **Zoom digital** — decupajul de 1–12× ales din sursă pentru analiză și afișare.
 - **Claritate** — intensitatea 0–100 a filtrului live și a estimării AI pe cadru fix. Afectează numai imaginea de verificare.
 - **Probă** — o rulare pornită în aplicație, până la final, oprire, resetare sau schimbarea sursei.

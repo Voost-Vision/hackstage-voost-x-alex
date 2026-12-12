@@ -93,6 +93,8 @@ function monitor() {
   let compareOriginal = false;
   const video = byId('video'), progress = document.querySelector('progress');
   const play = byId('play'), stop = byId('stop'), device = byId('device');
+  const transport = byId('transport'), recording = byId('recording'), markX = byId('markX');
+  const recordTime = byId('recordTime'), markFeedback = byId('markFeedback');
   const review = byId('review'), items = byId('items');
   const framingBar = byId('framing'), overview = byId('overview'), zoom = byId('zoom');
   const deviceZoom = byId('cameraZoom'), detail = new DetailPanel(byId);
@@ -103,7 +105,7 @@ function monitor() {
   archive.hidden = !local;
   saveTests.checked = local;
   let session, detector, mode, reviewing, model, url, selectedFile, run;
-  let phase, raf, generation = 0, lastSample, lastMediaTime, lastFresh;
+  let phase, raf, generation = 0, lastSample, lastMediaTime, lastFresh, recordTimer;
   let adjusting = false;
   const framing = new Framing(() => {
     // A held gesture must start over even when its new position looks identical.
@@ -145,6 +147,7 @@ function monitor() {
         entry.dataset.state = state;
         entry.textContent = source+' · '+(state==='failed'?'Salvare eșuată · ':'')+text+
           (id?' · '+id.slice(-8):'')+(bytes?' · '+bytes.toLocaleString('ro-RO')+' octeți':'');
+        if (state==='failed' && current===session) recordingControls();
         for (const previous of [...list.children].slice(3)) {
           if (previous.dataset.state!=='pending') previous.remove();
         }
@@ -166,6 +169,40 @@ function monitor() {
       run = null;
     }
     byId('archiveLabel').textContent = enabled ? 'Arhivare de la următoarea probă' : 'Arhivare oprită';
+    if (mode==='camera') {
+      controls(phase);
+      if (phase==='ready') cameraNotice();
+    }
+  };
+
+  function cameraNotice() {
+    notice(local && saveTests.checked
+      ? 'Alege camera și apasă „Înregistrează proba”. Filmăm fără microfon, chiar și fără semnalări.'
+      : 'Camera este oprită. Alege sursa și apasă „'+play.textContent+'”.');
+  }
+
+  function recordingControls() {
+    const hidden = !run?.recording;
+    if (recording.hidden === hidden) return;
+    recording.hidden = markX.hidden = hidden;
+    byId('clock').hidden = !hidden;
+    stop.textContent = hidden ? 'Oprește' : 'Oprește și salvează';
+    markFeedback.textContent = '';
+    clearInterval(recordTimer);
+    if (hidden) return;
+    // Recording starts before analysis and continues between video frames.
+    const refresh = () => {
+      const value = clock(run.recordingMs);
+      if (recordTime.textContent!==value) recordTime.textContent = value;
+    };
+    refresh();
+    recordTimer = setInterval(refresh,250);
+  }
+
+  markX.onclick = () => {
+    const mark = run?.markX();
+    if (mark) markFeedback.textContent = 'Marcaj manual nr. '+run.report.manual_marks.length+
+      ' · X la '+clock(mark.recording_ms);
   };
 
   function factorLabel(value) {
@@ -325,13 +362,15 @@ function monitor() {
     const camera = mode === 'camera', running = phase === 'playing', busy = phase === 'loading';
     play.hidden = camera && (running || busy);
     play.disabled = busy;
+    const cameraAction = !local ? 'Pornește camera' : saveTests.checked ? 'Înregistrează proba' : 'Pornește fără salvare';
     play.textContent = busy ? 'Se încarcă…' : running ? 'Pauză' : phase === 'paused' ? 'Continuă'
-      : phase === 'finished' ? 'Reia' : camera ? 'Pornește camera' : 'Pornește';
+      : phase === 'finished' ? 'Reia' : camera ? cameraAction : 'Pornește';
     byId('restart').hidden = progress.hidden = byId('duration').hidden = camera;
     byId('restart').disabled = busy;
     byId('devices').hidden = byId('flip').hidden = !camera;
     byId('flip').disabled = device.disabled = busy;
     stop.hidden = !camera || !(running || busy);
+    recordingControls();
   }
 
   function counts() {
@@ -507,6 +546,12 @@ function monitor() {
       url = null;
     }
     mode = source;
+    // Keep recording actions above the preview and in keyboard order on laptop.
+    if (local) {
+      transport.classList.toggle('camera-tools',mode==='camera');
+      if (mode==='camera') transport.parentElement.prepend(transport);
+      else byId('framing').after(transport);
+    }
     selectedFile = mode==='video' ? file ?? selectedFile : undefined;
     session = new Session(mode);
     detector = new Detector();
@@ -535,7 +580,7 @@ function monitor() {
       displayFrame();
       notice();
     } else if (mode === 'camera') {
-      notice('Camera este oprită. Alege sursa și apasă „Pornește camera”.');
+      cameraNotice();
       listCameras(generation);
     } else {
       if (file) {
@@ -626,6 +671,7 @@ function monitor() {
           }
           video.srcObject = stream;
           run?.camera(stream);
+          recordingControls();
           showCameraZoom(stream.getVideoTracks()[0]);
           stream.getVideoTracks()[0].onended = () => {
             if (token === generation) fail('Camera s-a deconectat. Verifică dispozitivul și repornește camera.');

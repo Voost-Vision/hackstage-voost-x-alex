@@ -45,7 +45,7 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 #source{color:var(--lime)}
 #source[data-source=demo]{color:var(--amber)}
 #source[data-source=video]{color:#a1dbff}
-.overlay span,time{background:#0b0d17db;padding:8px 11px;border-radius:6px;line-height:1}
+.overlay span,.overlay time{background:#0b0d17db;padding:8px 11px;border-radius:6px;line-height:1}
 #notice{position:absolute;inset:0;display:grid;place-items:center;padding:35px;text-align:center;background:#080b0cd9;color:#eaefec}
 #screen[role=button],#overview{cursor:crosshair;touch-action:manipulation}
 #screen:focus-visible,#overview:focus-visible,input[type=range]:focus-visible{outline:2px solid var(--lime);outline-offset:-2px}
@@ -70,6 +70,15 @@ input[type=range]{accent-color:var(--lime);height:44px;min-width:0;flex:1;margin
 #devices{display:flex;align-items:center;gap:16px;padding:14px 18px 0}
 #device{flex:1;min-width:0}
 #devices:not([hidden]) + .controls button{flex:1}
+#transport.camera-tools{display:flex;flex-wrap:wrap;gap:10px 14px;padding:12px 16px}
+.camera-tools #devices{padding:0;gap:10px;flex:1 1 190px;min-width:0}
+.camera-tools .controls{padding:0;gap:8px;flex:1 1 auto;flex-wrap:wrap}
+.camera-tools #devices + .controls button{flex:1 0 auto}
+#recording{display:flex;align-items:center;gap:12px;flex-basis:100%}
+#recording strong{display:flex;align-items:center;gap:7px;flex:none;padding:7px 10px;border-radius:7px;background:#412326;color:#ffcbcb;font:bold 14px var(--mono)}
+#recording strong::before{content:"";width:9px;height:9px;border-radius:50%;background:#ff6767}
+#markHint,#markFeedback{margin:0;font-size:13px;color:#c1cdc4}
+#markFeedback{color:var(--lime);font-weight:600}
 #play{min-width:106px}
 #restart{width:44px;flex:none}
 #duration,#count,#total,#closed{font:14px var(--mono)}
@@ -162,6 +171,10 @@ form{margin-top:18px;gap:10px;justify-content:end;flex-wrap:wrap}
   #compare .side-head button{padding:6px 10px}
   #notice{padding:14px 16px;font-size:13px}
   #devices{padding:10px 10px 0}
+  #transport.camera-tools{padding:10px}
+  .camera-tools #devices{flex-basis:100%}
+  #recording{align-items:flex-start;gap:8px}
+  #markHint,#markFeedback{font-size:12px}
   #flip,#stop{padding:6px 8px}
   dialog form button{width:100%}
 }
