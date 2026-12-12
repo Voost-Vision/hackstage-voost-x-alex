@@ -31,8 +31,16 @@
         <div class="overlay"><span id="source">SCENA NORD · SIMULARE</span><time id="clock">00:00</time></div>
         <div class="screen">
           <video id="video" playsinline muted></video>
-          <canvas id="screen" width="960" height="540" aria-label="Imagini analizate"></canvas>
+          <canvas id="screen" width="960" height="540" aria-label="Monitor de verificare"></canvas>
           <div id="notice" role="status" hidden></div>
+        </div>
+        <div id="clarityBar">
+          <div class="zoom-row">
+            <label for="clarity">Claritate <output id="strength" for="clarity">100</output></label>
+            <input id="clarity" type="range" min="0" max="100" value="100" aria-describedby="acceleration">
+            <button id="liveOriginal" aria-pressed="false">Original</button>
+          </div>
+          <p id="acceleration" role="status"></p>
         </div>
         <div id="framing" hidden>
           <div class="zoom-row">
@@ -53,7 +61,7 @@
           </div>
           <div class="detail-row">
             <span id="resolution"></span>
-            <button id="enhance">Clarifică zona 2×</button>
+            <button id="enhance">Clarifică zona AI 2×</button>
           </div>
         </div>
         <div id="devices" hidden>
@@ -98,7 +106,7 @@
   <dialog id="review" aria-labelledby="reviewTitle">
     <h2 id="reviewTitle">Verifică semnalul</h2>
     <div id="frame"></div>
-    <button id="enhanceSignal" hidden>Clarifică semnalul 2×</button>
+    <button id="enhanceSignal" hidden>Clarifică semnalul AI 2×</button>
     <p id="detail"></p>
     <form method="dialog">
       <button value="back">Înapoi</button>
@@ -108,7 +116,7 @@
   </dialog>
   <dialog id="compare" aria-labelledby="compareTitle">
     <div class="side-head">
-      <h2 id="compareTitle">Cadru fix · clarificare 2×</h2>
+      <h2 id="compareTitle">Cadru fix · clarificare AI 2×</h2>
       <form method="dialog"><button>Închide</button></form>
     </div>
     <p id="instant"></p>

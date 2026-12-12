@@ -59,7 +59,7 @@ export function drawVideoFrame(canvas, context, video, crop = cropFor(video.vide
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
-    canvas.parentElement.classList.toggle('portrait', height > width);
+    canvas.parentElement?.classList.toggle('portrait', height > width);
   }
   if (crop.w === w && crop.h === h) context.drawImage(video, 0, 0, width, height);
   else context.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);

@@ -38,6 +38,18 @@ test('four learned subpixels beat bilinear interpolation on new procedural patch
   assert.ok(modelError < linearError);
 });
 
+test('2× detail strength blends learned residuals with bilinear interpolation', () => {
+  const data = Uint8ClampedArray.from([0,40,130,50,180,220,10,5,80].flatMap(n => [n,n,n,255]));
+  const frame = {width:3,height:3,data};
+  const plain = upscale({...frame, clarity:0},filters);
+  const model = upscale({...frame, clarity:100},filters);
+  const half = upscale({...frame, clarity:50},filters);
+  assert.equal(plain[4*14],Math.round((180*9+50*3+40*3)/16));
+  assert.notDeepEqual(plain,model);
+  assert.deepEqual(model,upscale(frame,filters));
+  assert.ok(half.every((value,i) => Math.abs(value-(plain[i]+model[i])/2)<=1));
+});
+
 test('closing or replacing a comparison discards late results and cancels work', t => {
   const nodes = {};
   const byId = id => nodes[id] ??= {setAttribute(){}, replaceChildren(child){ this.child = child; },

@@ -41,6 +41,9 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 #screen[role=button],#overview{cursor:crosshair;touch-action:manipulation}
 #screen:focus-visible,#overview:focus-visible,input[type=range]:focus-visible{outline:2px solid var(--lime);outline-offset:-2px}
 #framing{padding:10px 18px 12px;border-bottom:1px solid var(--line);background:#101615}
+#clarityBar{padding:8px 18px;border-bottom:1px solid var(--line)}
+#acceleration{font-size:13px;margin:2px 0 0}
+#liveOriginal[aria-pressed=true]{color:var(--lime);background:#29342b;border-color:#47613f}
 .zoom-row,.overview-row,.detail-row,.compare-switch{display:flex;align-items:center;gap:12px}
 .zoom-row label{font-size:14px;font-weight:600}
 .zoom-row output{font:15px var(--mono);color:var(--lime);display:inline-block;min-width:5ch}
@@ -134,6 +137,9 @@ form{margin-top:18px;gap:10px;justify-content:end;flex-wrap:wrap}
   .monitor,aside{border-radius:14px}
   .screen.portrait{aspect-ratio:4/5}
   #framing{padding:7px 10px 10px}
+  #clarityBar{padding:7px 10px}
+  #liveOriginal{font-size:13px;padding:7px 10px}
+  #acceleration{font-size:12px}
   .zoom-row,.overview-row,.detail-row{gap:9px}
   .zoom-row label,#framing button,#scope{font-size:13px}
   .zoom-row output{font-size:13px}

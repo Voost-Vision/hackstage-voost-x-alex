@@ -3,6 +3,7 @@ import { Detector, holdSeconds } from './detector.js';
 import { makeCameraModel } from './vision.js';
 import { Framing, pointInImage, drawVideoFrame, drawOverview, cameraZoom } from './zoom.js';
 import { captureDetail, signalRegion, DetailPanel } from './detail.js';
+import { LiveClarity } from './clarity.js';
 
 export { drawVideoFrame };
 
@@ -83,7 +84,11 @@ const tips = {
 
 function monitor() {
   const byId = id => document.getElementById(id);
-  const canvas = byId('screen'), context = canvas.getContext('2d', {willReadFrequently: true});
+  const canvas = byId('screen'), context = canvas.getContext('2d');
+  const sourceFrame = document.createElement('canvas');
+  const raw = sourceFrame.getContext('2d', {willReadFrequently:true});
+  const clarity = byId('clarity'), original = byId('liveOriginal'), live = new LiveClarity();
+  let compareOriginal = false;
   const video = byId('video'), progress = document.querySelector('progress');
   const play = byId('play'), stop = byId('stop'), device = byId('device');
   const review = byId('review'), items = byId('items');
@@ -125,13 +130,35 @@ function monitor() {
     canvas.removeAttribute('role');
     canvas.removeAttribute('tabindex');
     canvas.removeAttribute('aria-describedby');
+    byId('acceleration').textContent = 'Filtru live · în așteptarea imaginii';
   }
+
+  function displayFrame() {
+    if (canvas.width !== sourceFrame.width || canvas.height !== sourceFrame.height) {
+      canvas.width = sourceFrame.width;
+      canvas.height = sourceFrame.height;
+      canvas.parentElement.classList.toggle('portrait', canvas.height > canvas.width);
+    }
+    const status = live.draw(sourceFrame, context, compareOriginal ? 0 : clarity.valueAsNumber);
+    const message = status + ' · Doar afișare';
+    if (byId('acceleration').textContent !== message) byId('acceleration').textContent = message;
+  }
+
+  function changeClarity(showOriginal) {
+    compareOriginal = showOriginal;
+    original.setAttribute('aria-pressed', String(showOriginal));
+    byId('strength').textContent = clarity.value;
+    if (mode === 'demo' || !framingBar.hidden) displayFrame();
+  }
+  clarity.oninput = () => changeClarity(false);
+  original.onclick = () => changeClarity(!compareOriginal);
 
   function renderVideo() {
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
     framing.resize(video.videoWidth, video.videoHeight);
     const crop = framing.crop;
-    drawVideoFrame(canvas, context, video, crop);
+    drawVideoFrame(sourceFrame, raw, video, crop);
+    displayFrame();
     drawOverview(overview, video, crop);
     if (framingBar.hidden) {
       framingBar.hidden = false;
@@ -172,7 +199,7 @@ function monitor() {
     framing.resize(video.videoWidth, video.videoHeight);
     const ms = mode === 'video' ? video.currentTime * 1000 : session.elapsed();
     try {
-      detail.open(captureDetail(video, framing.crop), labels[mode] + ' · ' + clock(ms) + ' · ' + factorLabel(framing.zoom));
+      detail.open(captureDetail(video, framing.crop), labels[mode] + ' · ' + clock(ms) + ' · ' + factorLabel(framing.zoom), clarity.valueAsNumber);
     } catch {
       byId('zoomHint').textContent = 'Cadrul nu a putut fi extras. Încearcă din nou.';
     }
@@ -292,7 +319,7 @@ function monitor() {
   function flag(frame, {points, partial, inferredHead, level}, sampledAt) {
     const card = document.createElement('button');
     card.className = 'event';
-    const snapshot = capture(canvas);
+    const snapshot = capture(sourceFrame);
     let region = null;
     if (mode !== 'demo') {
       try {
@@ -311,7 +338,7 @@ function monitor() {
       reviewing = card;
       byId('frame').replaceChildren(capture(snapshot));
       byId('enhanceSignal').hidden = !region;
-      byId('enhanceSignal').onclick = region ? () => detail.open(region, 'Semnal · ' + location.textContent) : null;
+      byId('enhanceSignal').onclick = region ? () => detail.open(region, 'Semnal · ' + location.textContent, clarity.valueAsNumber) : null;
       byId('detail').textContent = labels[mode] + ' · ' + location.textContent +
         (partial ? ' · Umeri ascunși în simulare. ' : ' · ') +
         (inferredHead ? 'Poziția capului a fost estimată din umeri. ' : '') +
@@ -337,7 +364,7 @@ function monitor() {
 
   function observe(result, frame, sampledAt = frame, incomplete = false) {
     for (const event of result.events) flag(frame, event, sampledAt);
-    for (const {points} of result.active) mark(context, points);
+    if (!compareOriginal) for (const {points} of result.active) mark(context, points);
     if (!result.visible) {
       indicate('Vizibilitate insuficientă', 'Verifică umerii, coatele și ambele încheieturi', true);
       return;
@@ -364,8 +391,10 @@ function monitor() {
       lastSample = time;
       try {
         if (mode === 'demo') {
-          drawScene(context, time / 1000);
-          observe(detector.step(context.getImageData(0, 0, canvas.width, canvas.height), time / 1000), time);
+          drawScene(raw, time / 1000);
+          const result = detector.step(raw.getImageData(0, 0, sourceFrame.width, sourceFrame.height), time / 1000);
+          displayFrame();
+          observe(result, time);
           updateTime(time);
         } else if (video.readyState >= 2 && video.videoWidth && video.videoHeight && video.currentTime !== lastMediaTime) {
           lastMediaTime = video.currentTime;
@@ -373,7 +402,7 @@ function monitor() {
           const frame = mode === 'video' ? Math.round(lastMediaTime * 1000) : time;
           renderVideo();
           if (!adjusting) {
-            const {poses, people} = model.run(canvas, frame / 1000);
+            const {poses, people} = model.run(sourceFrame, frame / 1000);
             const result = detector.observe(poses, frame / 1000);
             observe(result, frame, time, result.visible < people);
           }
@@ -433,13 +462,14 @@ function monitor() {
     byId('source').dataset.source = mode;
     byId('mode').textContent = tips[mode][0];
     byId('hint').textContent = tips[mode][1];
-    canvas.width = 960;
-    canvas.height = 540;
+    canvas.width = sourceFrame.width = 960;
+    canvas.height = sourceFrame.height = 540;
     canvas.parentElement.classList.remove('portrait');
     controls('ready');
     indicate('Pregătit', mode === 'demo' ? 'Imagini simulate' : '');
     if (mode === 'demo') {
-      drawScene(context, 0);
+      drawScene(raw, 0);
+      displayFrame();
       notice();
     } else if (mode === 'camera') {
       notice('Camera este oprită. Alege sursa și apasă „Pornește camera”.');

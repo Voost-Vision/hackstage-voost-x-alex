@@ -51,11 +51,11 @@ export class DetailPanel {
     this.view.replaceChildren();
     if (this.dialog.open) this.dialog.close();
   }
-  open(original, label) {
+  open(original, label, clarity = 100) {
     this.clear();
     this.original = original;
     const {width, height} = original;
-    this.caption.textContent = label + ' · ' + width + ' × ' + height + ' px → ' + width * 2 + ' × ' + height * 2 + ' px';
+    this.caption.textContent = label + ' · ' + width + ' × ' + height + ' px → ' + width * 2 + ' × ' + height * 2 + ' px · Claritate ' + clarity + '/100';
     this.status.textContent = 'Se calculează local…';
     this.after.disabled = true;
     this.show(false);
@@ -79,11 +79,11 @@ export class DetailPanel {
         canvas.getContext('2d').putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
         this.estimate = canvas;
         this.after.disabled = false;
-        this.status.textContent = 'Procesare model · ' + ms.toLocaleString('ro-RO', {maximumFractionDigits: 1}) + ' ms';
+        this.status.textContent = (clarity ? 'Model AI' : 'Interpolare biliniară') + ' · CPU · ' + ms.toLocaleString('ro-RO', {maximumFractionDigits: 1}) + ' ms';
         this.show(true);
       };
       const {data} = original.getContext('2d').getImageData(0, 0, width, height);
-      worker.postMessage({width, height, data}, [data.buffer]);
+      worker.postMessage({width, height, data, clarity}, [data.buffer]);
     } catch { fail(); }
   }
 }
