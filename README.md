@@ -28,6 +28,8 @@ Primele două comenzi au nevoie de internet. Modelul se descarcă direct de la G
 
 Contează intersecția din interiorul celor două antebrațe. Pentru cameră și fișiere video cerem două lanțuri umăr–cot–încheietură plauzibile din aceeași poziție MediaPipe. Când lipsesc reperele feței folosim doi umeri aproximativ orizontali, cu încredere ridicată pentru toate cele șase articulații. Distanța dintre umeri estimează scara și poziția capului. În demo, liniile colorate pot confirma legătura brațelor și când mulțimea acoperă marcajele umerilor. La finalul simulării apare și un X peste față.
 
+Verificăm continuitatea fiecărui braț de la umăr până la încheietură. Când sunt clare, șoldurile susțin orientarea trunchiului. Reperele degetului mic, arătătorului și degetului mare ajută la verificarea legăturii mâinii cu încheietura. Cel puțin două repere oferă o aproximare a poziției mâinii, fără contur precis al palmei. Un pumn închis sau degete ascunse sunt acceptabile dacă brațele sunt clare. Nu se identifică automat ceasuri, inele ori unghii.
+
 Suprapunerile ambigue și revendicările comune de articulații, inclusiv din poziții incomplete, exclud estimarea. Cronometrul adună numai intervale observate, cu reluare de la zero după o întrerupere mai mare de 0,45 s. O asociere anatomică greșită produsă de modelul de poziție rămâne posibilă. Nu folosim recunoaștere facială ori identități persistente.
 
 ## Zoom și verificarea unui detaliu

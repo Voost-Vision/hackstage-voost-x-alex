@@ -1,4 +1,4 @@
-import {distance,features,score} from './geometry.js';
+import {connectedBody,distance,features,score} from './geometry.js';
 import {weights,threshold} from './classifier.js';
 
 export const holdSeconds = 1.2;
@@ -100,7 +100,7 @@ export function fromLandmarks(landmarks,w,h) {
   for (const pose of landmarks) {
     function read(i,confidence=.62) {
       const p = pose[i];
-      if (!p || !(p.visibility>=confidence) || !((p.presence??1)>=.6) ||
+      if (!p || !(p.visibility>=confidence) || !((p.presence??1)>=confidence) ||
           !(p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1)) return null;
       return [p.x*w,p.y*h];
     }
@@ -110,8 +110,17 @@ export function fromLandmarks(landmarks,w,h) {
     const contradictory = read(0) && ((read(2) && read(5)) || (read(7) && read(8))) && !visible;
     const head = visible ?? (contradictory ? null : bodyAnchor(shoulders));
     const arms = [13,14,15,16].map(i => read(i,confidence));
+    const hips = [read(23,.8),read(24,.8)];
+    const hands = [0,1].map(side => {
+      // Pose Landmarker supplies little finger, index and thumb, no palm
+      // centre. Use a cluster only if at least two points corroborate it.
+      const tips = [17,19,21].map(i=>read(i+side,.8)).filter(Boolean);
+      const centre = tips.length>=2 ? [0,1].map(axis=>
+        tips.reduce((sum,p)=>sum+p[axis],0)/tips.length) : null;
+      return {tips,centre};
+    });
     // Keep even unusable poses for conflict checks before filtering.
-    poses.push({...head,shoulders,arms,claims:[13,14,15,16].map(i => read(i))});
+    poses.push({...head,shoulders,arms,hips,hands,claims:[13,14,15,16].map(i => read(i))});
   }
   return independentPoses(poses);
 }
@@ -127,6 +136,8 @@ function conflicts(a,b) {
     const wrist = other?.[j+2] && distance(a.arms[i+2],other[j+2])/scale;
     const shoulder = a.shoulders?.[i] && b.shoulders?.[j] &&
       distance(a.shoulders[i],b.shoulders[j])/scale;
+    const hand = a.hands?.[i].centre, second = b.hands?.[j].centre;
+    if (hand && second && distance(hand,second)<.11*scale) return true;
     return (elbow != null && elbow < .08) || (wrist != null && wrist < .08) ||
       (elbow != null && elbow < .16 && ((wrist != null && wrist < .16) ||
         (shoulder != null && shoulder < .16)));
@@ -137,6 +148,7 @@ function independentPoses(poses) {
   return poses.filter((p,i) => p.crown?.[1]>0 && p.span>0 &&
     p.arms?.length===4 && p.arms.every(Boolean) &&
     (p.shoulders?.every(Boolean) || p.upperLinks?.every(Boolean)) &&
+    connectedBody(p) &&
     !poses.some((q,j) => i!==j && conflicts(p,q)));
 }
 

@@ -4,6 +4,39 @@ export const distance = (a,b) => Math.hypot(...sub(a,b));
 const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
 const clamp = v => Math.max(-1, Math.min(1, v));
 
+// Optional evidence stays on its anatomical side, before horizontal sorting.
+// Fingers may cluster at the wrist (a fist) or be completely out of view.
+export function connectedBody({shoulders,arms,hands,hips}) {
+  if (!shoulders?.every(point)) return true; // marker links checked separately
+  const width = distance(...shoulders);
+  if (!width || !arms?.every(point)) return false;
+  const [left,right] = shoulders;
+  if (hips?.every(point)) {
+    const [a,b] = hips;
+    const height = (a[1]+b[1]-left[1]-right[1])/(2*width);
+    if ((a[0]-b[0])*(left[0]-right[0])<=0 || distance(a,b)>1.55*width ||
+        height<.45 || height>2.65 || Math.abs(a[0]+b[0]-left[0]-right[0])>1.5*width) return false;
+  }
+  for (const i of [0,1]) {
+    const elbow = arms[i], wrist = arms[i+2], opposite = arms[3-i];
+    if (distance(elbow,shoulders[i]) > distance(elbow,shoulders[1-i])+.08*width) return false;
+    const hand = hands?.[i];
+    if (!hand?.tips.length) continue;
+    const forearm = sub(wrist,elbow);
+    for (const tip of hand.tips) {
+      if (distance(tip,wrist)>.55*width || distance(tip,opposite)+.08*width<distance(tip,wrist) ||
+          hand.tips.some(other=>distance(other,tip)>.47*width)) return false;
+    }
+    if (hand.centre) {
+      const direction = sub(hand.centre,wrist);
+      const forward = direction[0]*forearm[0]+direction[1]*forearm[1];
+      if (forward < -.12*width*Math.hypot(...forearm) ||
+          distance(hand.centre,wrist)+.03*width >= distance(hand.centre,opposite)) return false;
+    }
+  }
+  return true;
+}
+
 // Keep the shoulder–elbow–wrist chains intact, including in mirrored footage.
 // Only the pixel demo can independently verify a link to a hidden shoulder.
 export function features({crown, span, shoulders, arms, upperLinks, inferredHead = false}) {

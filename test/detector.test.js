@@ -215,6 +215,54 @@ test('one visible arm or a second, even headless, claim precludes attribution', 
   assert.equal(sample(new Detector(),[high,{...lower(75),crown:[214,150]}]).length,0);
 });
 
+function withHands(fist=false,mirror=false) {
+  const pose=landmarks(400,350,mirror);
+  const put=(i,x,y)=>{ pose[i]={x:(mirror?400-x:x)/400,y:y/350,visibility:.98,presence:.96}; };
+  put(23,165,335);
+  put(24,235,335);
+  for (const side of [0,1]) {
+    const s = side ? -1 : 1;
+    for (const [k,dx,dy] of [[17,18,8],[19,12,23],[21,3,14]]) {
+      put(k+side,200+s*(24+(fist?2:dx)),85-(fist?3:dy));
+    }
+  }
+  return pose;
+}
+
+test('open hands, closed fists, missing or uncertain fingers preserve a clear chain', () => {
+  for (const mirror of [true,false]) for (const fist of [true,false]) {
+    const person=withHands(fist,mirror);
+    for (const hidden of [false,true]) {
+      if (hidden) {
+        person[0]=null;
+        for (const i of [13,14,15,16,17,18,19,20,21,22]) person[i].y+=75/350;
+      }
+      assert.equal(sample(new Detector(),fromLandmarks([person],400,350)).length,1);
+    }
+    person[17]={...person[18],visibility:.3};
+    person[20]={...person[19],presence:.2};
+    person[21]=null;
+    assert.equal(sample(new Detector(),fromLandmarks([person],400,350)).length,1);
+  }
+});
+
+test('reject disconnected hands, reversed torso, mixed elbows and duplicate hand claims', () => {
+  for (const edit of [
+    p=>{p[21].x=.9;},
+    p=>{for(const i of [17,19,21]) p[i]={...p[i+1]};},
+    p=>{for(const i of [18,20,22]) p[i]={...p[16],x:.5,y:.31};},
+    p=>{[p[23],p[24]]=[p[24],p[23]];},
+    p=>{[p[13],p[14]]=[p[14],p[13]];},
+  ]) {
+    const person=withHands();
+    edit(person);
+    assert.deepEqual(fromLandmarks([person],400,350),[]);
+  }
+  const person=withHands(), other=[];
+  for (const i of [17,19,21]) other[i+1]={...person[i]};
+  assert.deepEqual(fromLandmarks([person,other],400,350),[]);
+});
+
 test('never join different people or count a shared arm twice', () => {
   const left=landmarks(), right=landmarks();
   left[14]=left[16]=null;
