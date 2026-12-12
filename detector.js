@@ -156,6 +156,76 @@ export function fromLandmarks(landmarks,w,h) {
   return accepted;
 }
 
+function quality(p) {
+  if (!p || ![p.x,p.y,p.visibility,p.presence ?? 1].every(n=>Number.isFinite(n) && n>=0 && n<=1)) return 0;
+  return Math.min(p.visibility,p.presence ?? 1);
+}
+
+function projection(elbow,wrist,tip) {
+  const dx=wrist[0]-elbow[0], dy=wrist[1]-elbow[1];
+  return (dx*(tip[0]-wrist[0])+dy*(tip[1]-wrist[1]))/Math.hypot(dx,dy);
+}
+
+// Equal weight for shoulder, elbow, wrist and the finger pair. Three tips
+// must not outweigh a missing joint or rescue the other arm.
+function support(pose,side,pixel,span) {
+  const elbow=pose[13+side], wrist=pose[15+side];
+  const e=pixel(elbow), w=pixel(wrist), other=pixel(pose[16-side]);
+  const tips=[], forward=[];
+  for (const i of [17,19,21]) {
+    const p=pose[i+side], confidence=quality(p);
+    if (confidence<.30) continue;
+    const t=pixel(p), reach=distance(w,t);
+    const along=projection(e,w,t);
+    // A lateral thumb is fine. A tip on the other hand or pointing back
+    // towards the elbow contradicts the chain, even if the mean looks good.
+    if (reach>.55*span || reach+.03*span>=distance(other,t) || along<-.04*span) return null;
+    tips.push(t);
+    if (along>=.04*span && along>=.55*reach) forward.push({t,confidence});
+  }
+  const joints=quality(pose[11+side])+quality(elbow)+quality(wrist);
+  const supported=forward.some((a,i)=>forward.slice(i+1).some(b=>{
+    const gap=distance(a.t,b.t)/span;
+    return gap>.005 && gap<=.47 && (joints+(a.confidence+b.confidence)/2)/4>=.50;
+  }));
+  if (!supported) return null;
+  const hand=handCluster(tips,span);
+  // Never swap the arms to make an X. The observed hand axis must favour
+  // its own elbow over the alternative, including on mirrored input.
+  const oppositeElbow=pixel(pose[14-side]);
+  return hand.centre && projection(e,w,hand.centre)>projection(oppositeElbow,w,hand.centre)
+    ? hand : null;
+}
+
+// Stateless single-pose fallback. No diagnostic or landmark is modified.
+export function closePose(landmarks,w,h,diagnostic={}) {
+  if (!Array.isArray(landmarks) || landmarks.length!==1 || !Array.isArray(landmarks[0]) ||
+      ![w,h].every(n=>Number.isFinite(n) && n>0)) return null;
+  const [pose]=landmarks, pixel=p=>[p.x*w,p.y*h];
+  if (quality(pose[11])<.78 || quality(pose[12])<.78) return null;
+  const body=bodyAnchor([pixel(pose[11]),pixel(pose[12])]);
+  // Keep the detector's 46 px minimum and exclude distant poses even on
+  // high-resolution inputs. Scale against the short side in either orientation.
+  if (!body || body.span<Math.max(46,Math.min(w,h)/8)) return null;
+  if ([13,14,15,16].some(i=>quality(pose[i])<.30)) return null;
+  const hands=[0,1].map(side=>support(pose,side,pixel,body.span));
+  if (!hands.every(Boolean)) return null;
+
+  // Bridge the corroborated joints to the existing single-frame reader on
+  // a private copy. Keep its face, torso and high-confidence finger vetoes.
+  const supported=pose.slice();
+  for (const i of [13,14,15,16]) {
+    const p=pose[i];
+    supported[i]={...p,visibility:Math.max(p.visibility,.78),presence:Math.max(p.presence ?? 1,.78)};
+  }
+  const [measured]=fromLandmarks([supported],w,h);
+  if (!measured) return null;
+  const candidate={...measured,hands};
+  // features requires a crossing >12% from either end of BOTH segments
+  // and enforces the head band, reach, symmetry and wrist separation.
+  return connectedBody(candidate) && features(candidate)?.candidate ? candidate : null;
+}
+
 // Check each available forearm before discarding incomplete estimates.
 // A hidden second wrist does not make the first forearm independent.
 function conflicts(a,b) {
