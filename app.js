@@ -16,7 +16,7 @@ export { drawVideoFrame };
 const { Detector, holdSeconds } = detection;
 const zone = 'Scena Nord';
 const demoDuration = 60000;
-const publicDemoOrigin = 'https://voost-x-demo.voostvision.ro';
+const publicDemoOrigins = new Set(['https://voost-x-demo.voostvision.ro', 'https://x.voostvision.ro']);
 
 export class Session {
   constructor(source, now = () => performance.now()) {
@@ -285,7 +285,7 @@ function pixelMonitor(byId) {
       const app = new URL(import.meta.url);
       const local = app.protocol === 'file:' ? !app.hostname
         : ['http:','https:'].includes(app.protocol) && ['localhost','127.0.0.1','[::1]'].includes(app.hostname);
-      if (app.origin !== location.origin || (!local && app.origin !== publicDemoOrigin)) return unavailable();
+      if (app.origin !== location.origin || (!local && !publicDemoOrigins.has(app.origin))) return unavailable();
       const [{PixelAlert},optionalZoom] = await Promise.all([
         import('./pixel-alert.js'), loadZoom().catch(() => null),
       ]);
@@ -326,7 +326,7 @@ function pixelMonitor(byId) {
 function monitor() {
   const drone = location.origin === 'http://127.0.0.1:8797' &&
     (document.documentElement?.dataset?.drone === '1' || document.body?.dataset?.drone === '1');
-  const rapid = !drone && (location.origin === publicDemoOrigin ||
+  const rapid = !drone && (publicDemoOrigins.has(location.origin) ||
     (isLaptop(location.origin) && new URLSearchParams(location.search).get('rapid') === '1'));
   const labels = {demo:'Simulare', camera:drone ? 'DJI MINI 2' : 'Cameră', video:'Video local'};
   const byId = id => document.getElementById(id);

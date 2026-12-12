@@ -6,6 +6,7 @@ import {setImmediate as settle} from 'node:timers/promises';
 import {PoseControl} from '../vision.js';
 
 const demo = 'https://voost-x-demo.voostvision.ro';
+const shortDemo = 'https://x.voostvision.ro';
 const laptop = 'http://localhost:8796';
 
 function element() {
@@ -60,21 +61,24 @@ async function openPage(t, href, moduleOrigin = href) {
   return {ui,pixels};
 }
 
-test('public root prepares rapid photos without a query, camera access, models or REC', async t => {
-  const {ui,pixels} = await openPage(t, demo + '/');
-  assert.equal(ui.source.dataset.source, 'camera');
-  assert.equal(ui.poseMode.disabled, true);
-  assert.equal(ui.pixelEnabled.checked, true);
-  assert.equal(ui.pixelStatus.textContent, 'Pregătit');
-  assert.deepEqual(pixels.sort(), [demo + '/pixel-alert.js', demo + '/pixel-zoom.js']);
-  assert.equal(ui.archive.hidden, true);
-  assert.equal(ui.saveTests.checked, false);
-  assert.equal(ui.recording.hidden, true);
-  assert.equal(ui.play.textContent, 'Pornește camera');
-});
+for (const origin of [demo, shortDemo]) {
+  test(origin + ' prepares rapid photos without a query, camera access, models or REC', async t => {
+    const {ui,pixels} = await openPage(t, origin + '/');
+    assert.equal(ui.source.dataset.source, 'camera');
+    assert.equal(ui.poseMode.disabled, true);
+    assert.equal(ui.pixelEnabled.checked, true);
+    assert.equal(ui.pixelStatus.textContent, 'Pregătit');
+    assert.deepEqual(pixels.sort(), [origin + '/pixel-alert.js', origin + '/pixel-zoom.js']);
+    assert.equal(ui.archive.hidden, true);
+    assert.equal(ui.saveTests.checked, false);
+    assert.equal(ui.recording.hidden, true);
+    assert.equal(ui.play.textContent, 'Pornește camera');
+  });
+}
 
 for (const origin of [
   'http://voost-x-demo.voostvision.ro', demo + ':8443', demo + '.example',
+  'http://x.voostvision.ro', shortDemo + ':8443', shortDemo + '.example',
   'https://other.voostvision.ro',
 ]) {
   test('neither rapid=1 nor manual opt-in enables pixel modules on ' + origin, async t => {
@@ -90,6 +94,7 @@ for (const origin of [
 }
 
 for (const [page, origin] of [
+  [demo, shortDemo], [shortDemo, demo],
   [demo, laptop], [laptop, demo], [laptop, 'http://localhost:8797'],
 ]) {
   test(page + ' rejects pixel modules relative to app.js from ' + origin, async t => {
