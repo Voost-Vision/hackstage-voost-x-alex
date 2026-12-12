@@ -885,14 +885,28 @@ function monitor() {
     if (mode !== 'demo') {
       controls('loading');
       indicate('Pregătire', 'Procesare pe dispozitiv');
+      const current = () => token === generation;
+      async function preparePose(message) {
+        notice(message);
+        try {
+          await pose.load(current);
+        } catch {
+          if (current()) fail('Modelul local nu poate fi încărcat. Verifică instalarea sau folosește simularea.');
+        }
+      }
       if (mode === 'camera') {
         if (!navigator.mediaDevices?.getUserMedia) {
           fail('Camera necesită acces prin HTTPS sau localhost și un browser cu permisiune pentru cameră.');
           return;
         }
+        // Finish GPU warm-up or the Lite fallback before REC. Phones still request access on click.
+        if (pose.automatic && pose.select.value === 'auto' && !pose.model) {
+          await preparePose('Se pregătește analiza X înainte de pornirea camerei…');
+          if (!current() || !pose.model) return;
+        }
         notice('Se solicită acces la cameră…');
         try {
-          const stream = await openCamera(navigator.mediaDevices, device.value, () => token === generation);
+          const stream = await openCamera(navigator.mediaDevices, device.value, current);
           if (token !== generation) {
             stream.getTracks().forEach(track => track.stop());
             return;
@@ -913,14 +927,8 @@ function monitor() {
         }
       }
       if (!pose.model) {
-        notice('Se încarcă modelul local…');
-        try {
-          await pose.load(() => token === generation);
-          if (token !== generation) return;
-        } catch {
-          if (token === generation) fail('Modelul local nu poate fi încărcat. Verifică instalarea sau folosește simularea.');
-          return;
-        }
+        await preparePose('Se încarcă modelul local…');
+        if (!current() || !pose.model) return;
       }
       try {
         watchVideoFrames();
