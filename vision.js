@@ -15,26 +15,53 @@ async function createPose(options) {
 
 class HeavyUnavailable extends Error {}
 
+// Same pinned Pose Landmarker Heavy v1 as setup:heavy. Verify the bytes actually served.
+const heavySHA256 = '64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b';
+
+function localLaptop() {
+  const {protocol,hostname} = new URL(location.href);
+  const mobile = navigator.userAgentData?.mobile || /mobile|android|iphone|ipad|ipod/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1') && !mobile;
+}
+
+async function heavyModel(automatic) {
+  if (automatic && !globalThis.crypto?.subtle?.digest) {
+    throw new HeavyUnavailable('Browserul nu poate verifica amprenta SHA-256 a modelului Heavy.');
+  }
+  const response = await fetch(new URL('./pose-heavy.task',location.href),
+    {mode:'same-origin',redirect:'error',cache:'no-store'});
+  if (!response.ok) throw new HeavyUnavailable(response.status === 404
+    ? 'Lipsește pose-heavy.task. Rulează npm run setup:heavy.'
+    : 'Fișierul Heavy nu este disponibil local.');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (automatic) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    const hash = Array.from(digest,byte => byte.toString(16).padStart(2,'0')).join('');
+    if (hash !== heavySHA256) throw new HeavyUnavailable('Amprenta SHA-256 a modelului Heavy diferă.');
+  }
+  return bytes;
+}
+
 export async function makeCameraModel(maxPeople=4, variant='lite', create=createPose) {
   const options = {
     runningMode:'VIDEO',numPoses:maxPeople,minPoseDetectionConfidence:.5,
     minPosePresenceConfidence:.5,minTrackingConfidence:.5,
   };
   let gl;
-  if (variant === 'heavy') {
-    const response = await fetch(new URL('./pose-heavy.task',location.href), {mode:'same-origin',redirect:'error'});
-    if (!response.ok) throw new HeavyUnavailable(response.status === 404
-      ? 'Lipsește pose-heavy.task. Rulează npm run setup:heavy.'
-      : 'Fișierul Heavy nu este disponibil local.');
-    const modelAssetBuffer = new Uint8Array(await response.arrayBuffer());
+  const automatic = variant === 'auto';
+  if (automatic || variant === 'heavy') {
     // Keep Pose textures separate from the display filter and the analysis pixels.
     options.canvas = document.createElement('canvas');
     gl = options.canvas.getContext('webgl2', {failIfMajorPerformanceCaveat:true});
     const info = gl?.getExtension('WEBGL_debug_renderer_info');
     const renderer = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
-    if (!gl || gl.isContextLost() || /swiftshader|llvmpipe|softpipe|software|basic render|warp/i.test(renderer)) {
+    const software = /swiftshader|llvmpipe|softpipe|software|basic render|warp|swrast|lavapipe/i.test(renderer);
+    const hardware = /nvidia|radeon|amd|intel|apple|adreno|mali|powervr/i.test(renderer);
+    if (!gl || gl.isContextLost() || software || (automatic && !hardware)) {
       throw new HeavyUnavailable('Heavy GPU necesită WebGL 2 cu accelerare hardware.');
     }
+    const modelAssetBuffer = await heavyModel(automatic);
     options.baseOptions = {modelAssetBuffer,delegate:'GPU'};
   } else {
     options.baseOptions = {modelAssetPath:new URL('./pose.task',location.href).href,delegate:'CPU'};
@@ -43,13 +70,23 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
   function close() {
     try { api.close(); } catch { /* A lost context must not block stopping the source. */ }
   }
-  if (gl?.isContextLost()) {
-    close();
-    throw new HeavyUnavailable('Heavy GPU a pierdut contextul WebGL la pornire.');
-  }
   let stamp=-1;
+  if (gl) {
+    // Compile the GPU pipeline before play(), without sampling or advancing the video.
+    try {
+      const blank = document.createElement('canvas').getContext('2d');
+      if (blank && !gl.isContextLost()) {
+        blank.canvas.width = blank.canvas.height = 256;
+        api.detectForVideo(blank.canvas,++stamp);
+      }
+      if (gl.isContextLost()) throw new HeavyUnavailable('Heavy GPU a pierdut contextul WebGL la pornire.');
+    } catch (error) {
+      close();
+      throw error;
+    }
+  }
   return {
-    variant, close,
+    variant:gl ? 'heavy' : 'lite', close,
     run(frame,time,monitor=frame){
       if (gl?.isContextLost()) throw Error('WebGL');
       stamp=Math.max(stamp+1,Math.round(time*1000));
@@ -59,14 +96,15 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
   };
 }
 
-const labels = {lite:'Lite CPU', heavy:'Heavy GPU'};
+const labels = {auto:'Automat · laptop', lite:'Lite CPU', heavy:'Heavy GPU'};
 
 export class PoseControl {
   constructor(select, status, create=createPose) {
     this.select = select;
     this.status = status;
     this.create = create;
-    select.value = 'lite';
+    this.automatic = Array.from(select.options ?? []).some(option => option.value === 'auto') && localLaptop();
+    select.value = this.automatic ? 'auto' : 'lite';
     select.onchange = () => this.setState('ready');
   }
 
@@ -86,12 +124,13 @@ export class PoseControl {
   async load(current) {
     if (this.model) return;
     let loaded;
-    if (this.select.value === 'heavy') {
+    const mode = this.select.value;
+    if (mode === 'heavy' || (mode === 'auto' && this.automatic)) {
       try {
-        loaded = await makeCameraModel(4,'heavy',this.create);
+        loaded = await makeCameraModel(4,mode,this.create);
       } catch (error) {
         if (!current()) return;
-        this.select.value = 'lite';
+        if (mode === 'heavy') this.select.value = 'lite';
         this.warning = error instanceof HeavyUnavailable ? error.message
           : 'Heavy GPU nu a pornit. Verifică modelul și compatibilitatea GPU.';
         this.setState('loading');

@@ -1,19 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {PoseControl} from '../vision.js';
 
 const current = () => true;
 const sample = {width:640,height:360};
 const bytes = Uint8Array.of(12,34,56);
 
-function fixture(t, {http=200, renderer='Synthetic GPU', create}={}) {
+function fixture(t, {http=200, renderer='Synthetic GPU', create, href='http://localhost:8796/', auto=false}={}) {
   const requests = [], options = [], stamps = [], closed = [];
   const gl = {
     getExtension:() => ({UNMASKED_RENDERER_WEBGL:1}),
     getParameter:() => renderer, isContextLost:() => false,
   };
   const canvas = {getContext:type => type==='webgl2' && renderer ? gl : null};
-  globalThis.location = {href:'http://localhost:8796/'};
+  globalThis.location = {href};
   globalThis.document = {createElement:() => canvas};
   t.after(() => { delete globalThis.location; delete globalThis.document; });
   t.mock.method(globalThis,'fetch',async url => {
@@ -21,6 +22,7 @@ function fixture(t, {http=200, renderer='Synthetic GPU', create}={}) {
     return new Response(bytes,{status:http});
   });
   const select = {value:'heavy'}, status = {dataset:{}};
+  if (auto) select.options = [{value:'auto'},{value:'lite'},{value:'heavy'}];
   const pose = new PoseControl(select,status,async config => {
     options.push(config);
     const api = {
@@ -187,3 +189,198 @@ test('failed Heavy inference and disposal still leave the selector usable', asyn
   assert.equal(select.disabled,false);
   assert.match(status.textContent,/Heavy GPU.*Lite CPU/);
 });
+
+function laptop(t, config={}) {
+  const state = fixture(t,{auto:true,renderer:'ANGLE (Intel, Intel Iris Xe Graphics)',...config});
+  const blank = {}, created = [];
+  document.createElement = tag => {
+    created.push(tag);
+    return {getContext(type,attributes) {
+      if (type === '2d') return {canvas:blank};
+      assert.equal(type,'webgl2');
+      assert.equal(attributes.failIfMajorPerformanceCaveat,true);
+      return state.canvas.getContext(type);
+    }};
+  };
+  return {...state,blank,created};
+}
+
+function verified(t) {
+  const hash = Buffer.from('64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b','hex');
+  return t.mock.method(crypto.subtle,'digest',async (algorithm,input) => {
+    assert.equal(algorithm,'SHA-256');
+    assert.deepEqual(new Uint8Array(input),bytes);
+    return Uint8Array.from(hash).buffer;
+  });
+}
+
+test('the model selector offers automatic laptop mode alongside both explicit choices', () => {
+  const html = readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const selector = html.match(/<select id="poseMode"[^>]*>([\s\S]*?)<\/select>/)[1];
+  assert.match(selector,/<option value="auto" selected>Automat · laptop<\/option>/);
+  assert.match(selector,/<option value="lite">Lite CPU<\/option>/);
+  assert.match(selector,/<option value="heavy">Heavy GPU/);
+});
+
+for (const host of ['localhost','127.0.0.1']) {
+  test('automatic mode on '+host+' verifies Heavy and warms up once before playback', async t => {
+    const digest = verified(t);
+    const frames = [];
+    const href = 'http://'+host+':8796/';
+    const {pose,select,status,requests,options,blank,created,stamps} = laptop(t,{href,create(delegate,api) {
+      const detect = api.detectForVideo;
+      api.detectForVideo = (frame,stamp) => { frames.push(frame); return detect(frame,stamp); };
+      return api;
+    }});
+    assert.equal(select.value,'auto');
+    for (const phase of ['playing','paused','finished','ready','loading']) pose.setState(phase);
+    assert.deepEqual(created,[]);
+    assert.deepEqual(requests,[]);
+    assert.match(status.textContent,/Pregătire · Automat · laptop/);
+    await pose.load(current);
+    assert.equal(digest.mock.callCount(),1);
+    assert.deepEqual(requests,[href+'pose-heavy.task']);
+    assert.equal(options.length,1);
+    assert.equal(options[0].baseOptions.delegate,'GPU');
+    assert.deepEqual(options[0].baseOptions.modelAssetBuffer,bytes);
+    assert.equal(options[0].numPoses,4);
+    assert.deepEqual(frames,[blank]);
+    assert.ok(blank.width > 0 && blank.height > 0);
+    assert.deepEqual(stamps,[0]);
+    assert.equal(select.disabled,true);
+    assert.doesNotMatch(status.textContent,/Activ/);
+    pose.setState('playing');
+    assert.match(status.textContent,/Activ · Heavy GPU/);
+    pose.run(sample,0);
+    pose.setState('paused');
+    await pose.load(current);
+    pose.run(sample,1);
+    assert.deepEqual(stamps,[0,1,1000]);
+    assert.deepEqual(frames,[blank,sample,sample]);
+    assert.equal(requests.length,1);
+    pose.close();
+  });
+}
+
+for (const [device,href,agent] of [
+  ['HTTPS even on loopback','https://localhost:8796/'],
+  ['a remote HTTP host','http://localhost.example:8796/'],
+  ['a LAN IP','http://192.168.1.1:8796/'],
+  ['a phone on loopback',undefined,{userAgentData:{mobile:true}}],
+  ['mobile Safari',undefined,{userAgent:'Mozilla/5.0 (iPhone) Mobile'}],
+  ['an Android device',undefined,{userAgent:'Android 14'}],
+  ['iPad desktop mode',undefined,{platform:'MacIntel',maxTouchPoints:5}],
+]) {
+  test(device+' defaults to Lite and never probes Heavy in automatic mode', async t => {
+    if (agent) t.mock.getter(globalThis,'navigator',() => agent);
+    const {pose,select,status,created,requests,options} = laptop(t,{href});
+    assert.equal(select.value,'lite');
+    select.value = 'auto';
+    select.onchange();
+    await pose.load(current);
+    pose.setState('playing');
+    assert.match(status.textContent,/Activ · Lite CPU/);
+    assert.deepEqual(created,[]);
+    assert.deepEqual(requests,[]);
+    assert.equal(options[0].baseOptions.delegate,'CPU');
+    pose.close();
+  });
+}
+
+test('explicit Lite on a laptop skips the GPU and still uses the original model and first timestamp', async t => {
+  const {pose,select,created,requests,options,stamps} = laptop(t);
+  select.value='lite';
+  select.onchange();
+  await pose.load(current);
+  pose.run(sample,0);
+  assert.deepEqual(created,[]);
+  assert.deepEqual(requests,[]);
+  assert.deepEqual(stamps,[0]);
+  assert.deepEqual(options[0].baseOptions,{modelAssetPath:'http://localhost:8796/pose.task',delegate:'CPU'});
+  pose.close();
+});
+
+for (const renderer of [null,'SwiftShader','ANGLE (Microsoft Basic Render Driver)','Mesa llvmpipe',
+  'Mesa softpipe','WARP','Software Rasterizer','unconfirmed','Intel (software)']) {
+  test('automatic mode skips the Heavy request for '+renderer, async t => {
+    const {pose,status,requests,options} = laptop(t,{renderer});
+    await pose.load(current);
+    pose.setState('playing');
+    assert.deepEqual(requests,[]);
+    assert.deepEqual(options.map(x=>x.baseOptions.delegate),['CPU']);
+    assert.match(status.textContent,/Activ · Lite CPU.*WebGL 2/);
+    pose.close();
+  });
+}
+
+test('automatic mode does not request Heavy with a masked renderer or lost context', async t => {
+  const {pose,gl,requests,options} = laptop(t);
+  gl.getExtension = () => null;
+  await pose.load(current);
+  pose.close();
+  gl.getExtension = () => ({UNMASKED_RENDERER_WEBGL:1});
+  gl.isContextLost = () => true;
+  await pose.load(current);
+  pose.close();
+  assert.deepEqual(requests,[]);
+  assert.deepEqual(options.map(x=>x.baseOptions.delegate),['CPU','CPU']);
+});
+
+test('automatic mode skips Heavy if the browser cannot verify its digest', async t => {
+  const {pose,requests,options,status} = laptop(t);
+  t.mock.getter(globalThis,'crypto',() => undefined);
+  await pose.load(current);
+  pose.setState('playing');
+  assert.deepEqual(requests,[]);
+  assert.deepEqual(options.map(x=>x.baseOptions.delegate),['CPU']);
+  assert.match(status.textContent,/Activ · Lite CPU.*SHA-256/);
+  pose.close();
+});
+
+for (const [reason,http,detail] of [
+  ['missing',404,/pose-heavy\.task/], ['unavailable',503,/disponibil/], ['corrupt',200,/SHA-256/],
+]) {
+  test('automatic mode starts Lite when the Heavy file is '+reason, async t => {
+    const {pose,status,requests,options,stamps} = laptop(t,{http});
+    await pose.load(current);
+    pose.setState('playing');
+    assert.equal(requests.length,1);
+    assert.deepEqual(options.map(x=>x.baseOptions.delegate),['CPU']);
+    assert.deepEqual(stamps,[]);
+    assert.match(status.textContent,/Activ · Lite CPU/);
+    assert.match(status.textContent,detail);
+    pose.close();
+  });
+}
+
+test('explicit Heavy also warms up before playback and keeps the first video stamp distinct', async t => {
+  const {pose,chooseHeavy,stamps,options} = laptop(t);
+  chooseHeavy();
+  await pose.load(current);
+  assert.deepEqual(stamps,[0]);
+  assert.equal(options[0].baseOptions.delegate,'GPU');
+  pose.run(sample,0);
+  assert.deepEqual(stamps,[0,1]);
+  pose.close();
+});
+
+for (const failure of ['inference','context loss']) {
+  test('GPU warm-up '+failure+' closes Heavy and falls back before playback', async t => {
+    verified(t);
+    const {pose,gl,closed,status,options} = laptop(t,{create(delegate,api) {
+      if (delegate === 'GPU') api.detectForVideo = () => {
+        if (failure === 'inference') throw Error('warm-up');
+        gl.isContextLost = () => true;
+        return {landmarks:[]};
+      };
+      return api;
+    }});
+    await pose.load(current);
+    assert.deepEqual(closed,['GPU']);
+    assert.deepEqual(options.map(x=>x.baseOptions.delegate),['GPU','CPU']);
+    pose.setState('playing');
+    assert.match(status.textContent,/Activ · Lite CPU.*(Heavy|WebGL)/);
+    assert.deepEqual(pose.run(sample,0),{landmarks:[],people:0,poses:[]});
+    pose.close();
+  });
+}
