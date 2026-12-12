@@ -12,7 +12,7 @@ export async function makeCameraModel(maxPeople=4){
     run(frame,time){
       stamp=Math.max(stamp+1,Math.round(time*1000));
       const {landmarks}=api.detectForVideo(frame,stamp);
-      return {people:landmarks.length,poses:fromLandmarks(landmarks,frame.videoWidth||frame.width,frame.videoHeight||frame.height)};
+      return {landmarks,people:landmarks.length,poses:fromLandmarks(landmarks,frame.videoWidth||frame.width,frame.videoHeight||frame.height)};
     },
     close(){api.close()}
   };

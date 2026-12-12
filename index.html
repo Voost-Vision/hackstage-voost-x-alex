@@ -39,7 +39,12 @@
         <div class="screen">
           <video id="video" playsinline muted></video>
           <canvas id="screen" width="960" height="540" aria-label="Monitor de verificare"></canvas>
+          <canvas id="handLayer" width="960" height="540" aria-hidden="true" hidden></canvas>
           <div id="notice" role="status" hidden></div>
+        </div>
+        <div id="handBar" hidden>
+          <label><input id="trackHands" type="checkbox" checked autocomplete="off" aria-describedby="handStatus">Mâini live</label>
+          <span id="handStatus">În așteptare</span>
         </div>
         <div id="clarityBar">
           <div class="zoom-row">

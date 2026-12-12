@@ -1,6 +1,7 @@
 import { drawScene } from './scene.js';
 import { Detector, holdSeconds } from './detector.js';
 import { makeCameraModel } from './vision.js';
+import { HandOverlay } from './hands.js';
 import { Framing, pointInImage, drawVideoFrame, drawOverview, cameraZoom } from './zoom.js';
 import { captureDetail, signalRegion, DetailPanel } from './detail.js';
 import { LiveClarity } from './clarity.js';
@@ -89,6 +90,8 @@ function monitor() {
   const sourceFrame = document.createElement('canvas');
   const raw = sourceFrame.getContext('2d', {willReadFrequently:true});
   const clarity = byId('clarity'), original = byId('liveOriginal'), live = new LiveClarity();
+  const trackHands = byId('trackHands'), hands = new HandOverlay(byId('handLayer'), byId('handStatus'));
+  trackHands.checked = true;
   clarity.value = '100';
   let compareOriginal = false;
   const video = byId('video'), progress = document.querySelector('progress');
@@ -111,6 +114,7 @@ function monitor() {
     // A held gesture must start over even when its new position looks identical.
     detector = new Detector();
     detail.clear();
+    hands.clear();
     if (!framing.width) return;
     run?.setting(configuration());
     const {w, h} = framing.crop;
@@ -128,6 +132,15 @@ function monitor() {
   });
   video.muted = true;
   video.playsInline = true;
+
+  function trackingControls() {
+    byId('handBar').hidden = mode === 'demo';
+    hands.setState(mode === 'demo' || !trackHands.checked ? 'off'
+      : !['playing','loading','paused'].includes(phase) ? phase
+      : compareOriginal ? 'original' : adjusting ? 'zoom'
+      : phase === 'playing' ? 'live' : phase);
+  }
+  trackHands.onchange = trackingControls;
 
   function configuration() {
     return {at_ms:session.elapsed(),hold_ms:holdSeconds*1000,zoom:framing.zoom,
@@ -232,6 +245,7 @@ function monitor() {
 
   function changeClarity(showOriginal) {
     compareOriginal = showOriginal;
+    trackingControls();
     original.setAttribute('aria-pressed', String(showOriginal));
     byId('strength').textContent = clarity.value;
     if (mode === 'demo' || !framingBar.hidden) displayFrame();
@@ -306,6 +320,7 @@ function monitor() {
     if (adjusting || !cameraZoom(track)) return;
     const token = generation, requested = deviceZoom.valueAsNumber;
     adjusting = deviceZoom.disabled = true;
+    trackingControls();
     byId('cameraFactor').textContent = '…';
     indicate('Ajustare cameră', 'Analiză suspendată');
     try {
@@ -313,6 +328,7 @@ function monitor() {
     } catch { /* The actual value is read back below even if the driver declines. */ }
     if (token !== generation) return;
     adjusting = false;
+    trackingControls();
     detector = new Detector();
     detail.clear();
     showCameraZoom(track);
@@ -359,6 +375,7 @@ function monitor() {
 
   function controls(next) {
     phase = next;
+    trackingControls();
     const camera = mode === 'camera', running = phase === 'playing', busy = phase === 'loading';
     play.hidden = camera && (running || busy);
     play.disabled = busy;
@@ -497,9 +514,11 @@ function monitor() {
           const frame = mode === 'video' ? Math.round(lastMediaTime * 1000) : time;
           renderVideo();
           if (!adjusting) {
-            const {poses, people} = model.run(sourceFrame, frame / 1000);
+            hands.sample(raw);
+            const {poses, people, landmarks} = model.run(sourceFrame, frame / 1000);
             const result = detector.observe(poses, frame / 1000);
             observe(result, frame, time, result.visible < people);
+            hands.showPose(landmarks, canvas);
           }
           updateTime(frame);
         } else if (time - lastFresh > 900) {
