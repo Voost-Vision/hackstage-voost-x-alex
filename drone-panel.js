@@ -22,8 +22,65 @@ async function read(path, type, signal) {
 function validStatus(data) {
   if (typeof data?.ready !== 'boolean' || typeof data.localTest !== 'boolean' ||
       typeof data.address !== 'string' || !(data.codec === null || typeof data.codec === 'string')) return false;
+  for (const flag of ['compat', 'sourceReady', 'phoneCopy']) {
+    if (flag in data && typeof data[flag] !== 'boolean') return false;
+  }
   const match = /^rtmp:\/\/((?:\d{1,3}\.){3}\d{1,3}):19350\/live\/[\da-fA-F]{32}$/.exec(data.address);
   return match && match[1].split('.').every(part => Number(part) <= 255 && String(Number(part)) === part);
+}
+
+function receiverMessage(data) {
+  if (!data) return 'Receptor indisponibil. Reîncerc automat.';
+  const codec = /^h\.?264$/i.test(data.codec) ? ' · H.264' :
+    /^h\.?265$/i.test(data.codec) ? ' · H.265' : '';
+  if (!data.compat) return data.ready ? 'Semnal primit pe receptor' + codec : 'Receptorul așteaptă fluxul';
+  if (data.ready) return 'Compatibilitate · Imagine convertită, gata de analiză' + codec;
+  return data.sourceReady ? 'Compatibilitate · Semnal RTMP primit. Se pregătește conversia.' :
+    'Compatibilitate · Receptorul așteaptă fluxul RTMP';
+}
+
+function qrPreview(qr, onError) {
+  const image = add(qr, 'img', 'drone-code');
+  const enlarge = add(qr, 'button', 'drone-zoom', 'Mărește codul QR');
+  const viewer = add(qr, 'dialog', 'drone-viewer');
+  viewer.id = 'droneQrViewer';
+  viewer.setAttribute('aria-label', 'Cod QR mărit');
+  enlarge.setAttribute('aria-haspopup', 'dialog');
+  enlarge.setAttribute('aria-controls', viewer.id);
+  const dismiss = add(viewer, 'button', '', 'Închide');
+  image.hidden = enlarge.hidden = true;
+  image.addEventListener('error', onError);
+  let objectUrl;
+
+  // Move the one private image so both views share the same lifetime.
+  enlarge.addEventListener('click', () => {
+    if (!objectUrl || document.hidden || viewer.open) return;
+    viewer.prepend(image);
+    viewer.showModal();
+  });
+  function shrink() {
+    if (!viewer.open) return;
+    viewer.close();
+    qr.prepend(image);
+  }
+  dismiss.addEventListener('click', shrink);
+  viewer.addEventListener('cancel', shrink);
+  return {
+    get expanded() { return viewer.open; },
+    show(png, phoneCopy) {
+      image.alt = phoneCopy ? 'Cod QR pentru pagina de copiere pe telefon' : 'Cod QR cu adresa RTMP privată';
+      objectUrl = URL.createObjectURL(png);
+      image.src = objectUrl;
+      image.hidden = enlarge.hidden = false;
+    },
+    clear() {
+      shrink();
+      image.hidden = enlarge.hidden = true;
+      image.removeAttribute('src');
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
+    }
+  };
 }
 
 function phoneDetails(panel, toggle) {
@@ -34,15 +91,16 @@ function phoneDetails(panel, toggle) {
   toggle.setAttribute('aria-controls', details.id);
   toggle.setAttribute('aria-expanded', 'false');
   const qr = add(details, 'div', 'drone-qr');
-  const image = add(qr, 'img', 'drone-code');
-  image.alt = 'Cod QR cu adresa RTMP privată';
-  image.hidden = true;
+  const preview = qrPreview(qr, qrFailure);
   const note = add(qr, 'span', 'drone-note');
   note.setAttribute('role', 'status');
   const steps = add(details, 'ol', 'drone-steps');
-  add(steps, 'li', '', 'Conectează telefonul la aceeași rețea privată Tailscale ca laptopul. Scanează codul și copiază adresa.');
+  add(steps, 'li', '', 'Conectează telefonul prin cablu la telecomanda RC-N1. Verifică imaginea în DJI Fly.');
+  const transfer = add(steps, 'li', '');
+  const network = 'Conectează telefonul și laptopul la aceeași rețea Tailscale. ';
   add(steps, 'li', '', 'DJI Fly › GO FLY › … › Transmission › Live Streaming Platforms › RTMP');
-  add(steps, 'li', '', 'Lipește adresa, alege 720p și apasă Start în DJI Fly. După ce primești semnal, pornește analiza pe laptop.');
+  add(steps, 'li', '', 'Lipește adresa, alege 720p și apasă Start. Așteaptă semnalul de la DJI Fly.');
+  add(steps, 'li', '', 'Când imaginea e gata, pornește manual analiza pe laptop cu „Înregistrează proba”. Verifică REC. Salvarea pe laptop nu necesită card microSD.');
   const testInfo = add(details, 'p', 'drone-local', 'TEST LOCAL · Folosește adresa de test doar pe laptop.');
   const controls = add(details, 'div', 'drone-controls');
   add(controls, 'label', 'drone-label', 'Adresă RTMP privată').htmlFor = 'droneAddress';
@@ -58,13 +116,7 @@ function phoneDetails(panel, toggle) {
   const feedback = add(controls, 'div', 'drone-feedback');
   feedback.setAttribute('role', 'status');
 
-  let address, test, disclosure, objectUrl;
-  function clearImage() {
-    image.hidden = true;
-    image.removeAttribute('src');
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    objectUrl = null;
-  }
+  let address, test, phoneCopy, disclosure;
   function close() {
     disclosure?.abort();
     disclosure = null;
@@ -72,23 +124,26 @@ function phoneDetails(panel, toggle) {
     field.value = '';
     feedback.textContent = '';
     note.textContent = '';
-    clearImage();
+    preview.clear();
     toggle.textContent = test ? 'Arată adresa și QR de test' : phoneLabel;
     toggle.setAttribute('aria-expanded', 'false');
   }
   function qrFailure() {
     if (!disclosure) return;
-    clearImage();
+    preview.clear();
+    transfer.textContent = network + 'Introdu manual adresa RTMP în DJI Fly.';
     note.textContent = 'QR indisponibil. Copiază adresa manual.';
   }
-  image.addEventListener('error', qrFailure);
   toggle.addEventListener('click', async () => {
     if (disclosure) return close();
-    if (!address) return;
+    if (!address || document.hidden) return;
     disclosure = new AbortController();
     const {signal} = disclosure;
     steps.hidden = test;
     testInfo.hidden = !test;
+    transfer.textContent = network + (phoneCopy ?
+      'Scanează codul QR, deschide pagina pe telefon și copiază adresa RTMP.' :
+      'Codul QR conține doar adresa RTMP. Folosește un scaner QR care poate copia textul.');
     field.value = address;
     details.hidden = false;
     toggle.textContent = 'Ascunde adresa și codul QR';
@@ -98,16 +153,14 @@ function phoneDetails(panel, toggle) {
       const png = await read('/api/drone/qr.png', 'blob', signal);
       if (signal.aborted) return;
       if (png.type !== 'image/png' || !png.size) return qrFailure();
-      objectUrl = URL.createObjectURL(png);
-      image.src = objectUrl;
-      image.hidden = false;
+      preview.show(png, phoneCopy);
       note.textContent = '';
     } catch {
       if (!signal.aborted) qrFailure();
     }
   });
   panel.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && disclosure) {
+    if (event.key === 'Escape' && disclosure && !preview.expanded) {
       close();
       toggle.focus();
     }
@@ -131,10 +184,11 @@ function phoneDetails(panel, toggle) {
     }
   });
 
-  return (value = '', localTest = false) => {
-    if (address !== value || test !== localTest) {
+  return (value = '', localTest = false, copyPage = false) => {
+    if (address !== value || test !== localTest || phoneCopy !== copyPage) {
       address = value;
       test = localTest;
+      phoneCopy = copyPage;
       close();
     }
     toggle.disabled = !address;
@@ -157,25 +211,26 @@ export function mountDronePanel() {
   panel.setAttribute('aria-labelledby', 'droneTitle');
   const bar = add(panel, 'div', 'drone-bar');
   add(bar, 'h2', 'drone-title', 'DJI Mini 2 Fly More Combo').id = 'droneTitle';
-  const state = add(bar, 'span', 'drone-state');
+  const summary = add(bar, 'div', 'drone-summary');
+  const state = add(summary, 'span', 'drone-state');
   state.setAttribute('role', 'status');
   state.setAttribute('aria-atomic', 'true');
   const badge = add(state, 'strong', 'drone-test', 'TEST LOCAL');
   const message = add(state, 'span', 'drone-message');
+  const start = add(summary, 'p', 'drone-start',
+    'Analiza pornește manual. Cu arhivarea bifată, apasă „Înregistrează proba” și verifică REC.');
   const toggle = add(bar, 'button', 'drone-toggle');
   const updateAddress = phoneDetails(panel, toggle);
   intro.after(panel);
 
   let next, pending;
   function show(data) {
-    updateAddress(data?.address, data?.localTest);
+    updateAddress(data?.address, data?.localTest, data?.phoneCopy);
     state.dataset.state = !data ? 'offline' : data.ready ? 'received' : 'waiting';
     const hideBadge = !data?.localTest;
     if (badge.hidden !== hideBadge) badge.hidden = hideBadge;
-    const codec = /^h\.?264$/i.test(data?.codec) ? ' · H.264' :
-      /^h\.?265$/i.test(data?.codec) ? ' · H.265' : '';
-    const text = !data ? 'Receptor indisponibil. Reîncerc automat.' :
-      data.ready ? 'Semnal primit pe receptor' + codec : 'Receptorul așteaptă fluxul';
+    start.hidden = !data?.ready;
+    const text = receiverMessage(data);
     if (message.textContent !== text) message.textContent = text;
   }
 
@@ -201,6 +256,7 @@ export function mountDronePanel() {
     updateAddress();
     state.dataset.state = 'checking';
     badge.hidden = true;
+    start.hidden = true;
     message.textContent = 'Verific receptorul…';
   }
   document.addEventListener('visibilitychange', () => document.hidden ? reset() : poll());

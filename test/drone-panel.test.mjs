@@ -26,6 +26,14 @@ class Element extends EventTarget {
     for (const node of nodes) node.parentElement = this;
     this.children.push(...nodes);
   }
+  prepend(node) {
+    const siblings = node.parentElement.children;
+    siblings.splice(siblings.indexOf(node), 1);
+    this.children.unshift(node);
+    node.parentElement = this;
+  }
+  showModal() { this.open = true; this.opener = document.activeElement; }
+  close() { this.open = false; this.opener?.focus(); }
   after(node) {
     const siblings = this.parentElement.children;
     siblings.splice(siblings.indexOf(this) + 1, 0, node);
@@ -36,7 +44,10 @@ class Element extends EventTarget {
   removeAttribute(name) { delete this.attrs[name]; delete this[name]; }
   set textContent(value) { this.text = value; this.children = []; }
   get textContent() { return this.text || this.children.map(node => node.textContent).join(' '); }
-  get visibleText() { return this.hidden ? '' : this.text || this.children.map(node => node.visibleText).join(' '); }
+  get visibleText() {
+    if (this.hidden || (this.tag === 'dialog' && !this.open)) return '';
+    return this.text || this.children.map(node => node.visibleText).join(' ');
+  }
   set innerHTML(_) { throw Error('Use DOM nodes'); }
   all() { return [this, ...this.children.flatMap(node => node.all())]; }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
@@ -173,6 +184,85 @@ test('operator reveals QR, selects or copies the RTMP address, then removes both
   assert.equal(ui.play.textContent, 'Pornește');
 });
 
+test('phoneCopy uses the Tailscale copy page and a plain RTMP QR needs a text scanner', async t => {
+  const ui = laptop(t);
+  document.body.dataset.drone = '1';
+  let status = {...waiting, phoneCopy:true};
+  ui.status = async () => ({ok:true, json:async () => status});
+  mountDronePanel();
+  await settle();
+  const toggle = ui.button(/telefon/i);
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.field.value, '');
+  toggle.click();
+  await settle();
+  assert.match(ui.panel.visibleText, /telefonul.*cablu.*telecomanda RC-N1.*imaginea.*DJI Fly/);
+  assert.match(ui.panel.visibleText, /Tailscale.*Scanează.*pagina.*telefon.*copiază.*RTMP/);
+  assert.match(ui.image.alt, /pagin.*copiere/i);
+  assert.doesNotMatch(ui.panel.visibleText, /scaner/i);
+  assert.match(ui.panel.visibleText, /720p.*Start.*semnal.*manual.*analiza pe laptop.*Înregistrează proba.*microSD/);
+
+  status = waiting;
+  await ui.tick();
+  assert.equal(ui.field.value, '');
+  assert.equal(ui.blobs.size, 0);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  toggle.click();
+  await settle();
+  assert.match(ui.image.alt, /adresa RTMP/);
+  assert.match(ui.panel.visibleText, /QR.*doar adresa RTMP.*scaner.*copia.*text/i);
+  assert.doesNotMatch(ui.panel.visibleText, /pagina.*telefon/);
+  status = {...waiting, phoneCopy:false};
+  await ui.tick();
+  assert.equal(ui.field.value, waiting.address);
+  assert.deepEqual(ui.clipboard, []);
+});
+
+test('enlarging reuses the private QR and hiding the tab also clears the enlarged view', async t => {
+  const ui = laptop(t);
+  document.body.dataset.drone = '1';
+  ui.status = async () => ({ok:true, json:async () => ({...waiting, phoneCopy:true})});
+  mountDronePanel();
+  await settle();
+  const toggle = ui.button(/telefon/i);
+  toggle.click();
+  await settle();
+  const enlarge = ui.button(/Mărește.*QR/);
+  assert.ok(enlarge);
+  const viewer = document.getElementById(enlarge.getAttribute('aria-controls'));
+  const original = ui.image;
+  enlarge.focus();
+  enlarge.click();
+  assert.ok(viewer.open);
+  assert.ok(viewer.all().includes(original));
+  assert.equal(original.src, 'blob:local');
+  ui.button(/Închide/).click();
+  assert.ok(!viewer.open);
+  assert.equal(document.activeElement, enlarge);
+  assert.equal(ui.image.src, 'blob:local');
+  assert.equal(ui.field.value, waiting.address);
+
+  enlarge.click();
+  ui.panel.dispatchEvent(Object.assign(new Event('keydown'), {key:'Escape'}));
+  viewer.dispatchEvent(new Event('cancel'));
+  assert.ok(!viewer.open);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  enlarge.click();
+  assert.ok(viewer.open);
+  assert.equal(ui.calls.length, 2);
+  ui.hide(true);
+  assert.ok(!viewer.open);
+  assert.equal(ui.blobs.size, 0);
+  assert.ok(!original.src);
+  assert.equal(ui.field.value, '');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  ui.hide(false);
+  await settle();
+  assert.ok(!ui.image.src);
+  assert.equal(ui.field.value, '');
+  assert.equal(ui.calls.length, 3);
+});
+
 test('QR failure leaves manual copy usable when the clipboard is denied or missing', async t => {
   const ui = laptop(t);
   document.body.dataset.drone = '1';
@@ -184,6 +274,7 @@ test('QR failure leaves manual copy usable when the clipboard is denied or missi
   await settle();
   assert.match(ui.panel.textContent, /QR indisponibil/);
   assert.ok(ui.image.hidden);
+  assert.doesNotMatch(ui.panel.visibleText, /Mărește|scaner/i);
   assert.equal(ui.field.value, waiting.address);
   for (const clipboard of [{writeText:async () => { throw Error('denied'); }}, undefined]) {
     ui.nav.clipboard = clipboard;
@@ -228,6 +319,42 @@ test('receiver signal, local test and changed address are distinct from starting
   assert.equal(ui.source.value, 'demo');
 });
 
+test('compatibility separates RTMP reception, conversion and readiness from manual recording', async t => {
+  const ui = laptop(t);
+  document.body.dataset.drone = '1';
+  let status = {...waiting, compat:true, sourceReady:false};
+  ui.status = async () => ({ok:true, json:async () => status});
+  mountDronePanel();
+  await settle();
+  const state = ui.panel.all().find(node => node.getAttribute('role') === 'status');
+  assert.match(state.visibleText, /Compatibilitate.*așteaptă.*RTMP/);
+  assert.doesNotMatch(ui.panel.visibleText, /primit|conversia|Înregistrează proba/);
+
+  status = {...status, sourceReady:true};
+  await ui.tick();
+  assert.match(state.visibleText, /Compatibilitate.*RTMP primit.*conversia/);
+  assert.doesNotMatch(ui.panel.visibleText, /gata de analiză|Înregistrează proba/);
+
+  status = {...status, ready:true, codec:'H264'};
+  await ui.tick();
+  assert.match(state.visibleText, /Compatibilitate.*gata de analiză.*H\.264/);
+  assert.match(ui.panel.visibleText, /manual.*Înregistrează proba.*REC/);
+  assert.equal(ui.play.textContent, 'Pornește');
+  assert.equal(ui.source.value, 'demo');
+  assert.equal(ui.field.value, '');
+  assert.ok(!ui.image.src);
+
+  status = {...waiting, sourceReady:true};
+  await ui.tick();
+  assert.match(state.visibleText, /așteaptă fluxul/);
+  assert.doesNotMatch(ui.panel.visibleText, /Compatibilitate|conversia|primit|Înregistrează proba/);
+  status = {...waiting, compat:false, ready:true};
+  await ui.tick();
+  assert.match(state.visibleText, /Semnal primit pe receptor/);
+  assert.doesNotMatch(state.visibleText, /Compatibilitate|conversia|analiză/);
+  assert.match(ui.panel.visibleText, /manual.*Înregistrează proba/);
+});
+
 test('receiver errors and invalid responses remove the private data until a fresh disclosure', async t => {
   const ui = laptop(t);
   const healthy = ui.status;
@@ -244,7 +371,8 @@ test('receiver errors and invalid responses remove the private data until a fres
     invalid({address:waiting.address.slice(0, -1)}),
     invalid({address:waiting.address + '?other=1'}),
     invalid({address:'<img onerror=alert(1)>'}),
-    invalid({ready:'true'}), invalid({localTest:null}), invalid({codec:[]})
+    invalid({ready:'true'}), invalid({localTest:null}), invalid({codec:[]}),
+    invalid({compat:'true'}), invalid({sourceReady:1}), invalid({phoneCopy:'false'})
   ]) {
     toggle.click();
     await settle();
