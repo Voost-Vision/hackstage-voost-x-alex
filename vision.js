@@ -81,6 +81,21 @@ function originalView(points) {
 
 const laptopFocus = {numPoses:1,minPoseDetectionConfidence:.32};
 
+// Detector.observe requires a shoulder span of at least 46 monitor pixels.
+// Check the raw joints even when the arms are too incomplete for fromLandmarks.
+function shoulderView(landmarks,monitor) {
+  if (landmarks.length!==1) return;
+  const a=landmarks[0][11], b=landmarks[0][12];
+  if (![a,b].every(p=>Number.isFinite(p?.x) && Number.isFinite(p.y) &&
+      p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1)) return;
+  const w=monitor.videoWidth || monitor.width, h=monitor.videoHeight || monitor.height;
+  const span=Math.hypot(a.x*w-b.x*w,a.y*h-b.y*h);
+  const x=(a.x+b.x)/2, y=(a.y+b.y)/2;
+  const edge=Math.min(x,1-x,y,1-y)<.2;
+  if (edge && span>0 && span<46) return 'tiny';
+  if (!edge && span>=46 && [a,b].every(p=>p.visibility>=.62 && (p.presence??1)>=.62)) return 'framed';
+}
+
 function checkGPU(gl,focus,name) {
   const info = gl?.getExtension('WEBGL_debug_renderer_info');
   const renderer = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
@@ -101,9 +116,11 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
     minPosePresenceConfidence:.5,minTrackingConfidence:.5,
   };
   let gl, api, mirror, stamp=-1;
+  let black, sawFramedBody=false, tinyFrames=0, lastSample=-Infinity, retryAt=0;
   function close() {
     try { api?.close(); } catch { /* A lost context must not block stopping the source. */ }
     if (mirror) mirror.canvas.width = mirror.canvas.height = 0;
+    if (black) black.width = black.height = 0;
     if (full && gl) {
       try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* Already lost. */ }
     }
@@ -121,7 +138,7 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
     }
     api = await create(options);
     if (gl) {
-      // Compile before play(), then reuse the private blank surface for Full.
+      // Compile before play(). Full reuses the surface for mirroring, Auto keeps it black.
       const blank = document.createElement('canvas').getContext('2d');
       if (full) {
         if (!blank?.canvas || !blank.setTransform || !blank.drawImage || blank.isContextLost?.()) {
@@ -131,6 +148,10 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
       }
       if (blank && !gl.isContextLost()) {
         blank.canvas.width = blank.canvas.height = 256;
+        if (variant==='auto') {
+          black = blank.canvas;
+          blank.fillRect?.(0,0,black.width,black.height);
+        }
         api.detectForVideo(blank.canvas,++stamp);
       }
       if (gl.isContextLost()) throw new GPUUnavailable(model.name+' GPU a pierdut contextul WebGL la pornire.');
@@ -143,10 +164,27 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
     variant:full ? 'full' : gl ? 'heavy' : 'lite', focus, close,
     run(frame,time,monitor=frame){
       if (gl?.isContextLost()) throw Error('WebGL');
-      stamp=Math.max(stamp+1,Math.round(time*1000));
+      const next=Math.max(stamp+1,Math.round(time*1000));
+      // Give VIDEO a miss before the next image, only in a free millisecond.
+      // Never spend a real frame's timestamp or return the auxiliary prediction.
+      if (black && tinyFrames>=3 && next>=retryAt && next>stamp+1) {
+        stamp=next-1;
+        api.detectForVideo(black,stamp);
+        if (gl.isContextLost()) throw Error('WebGL');
+        tinyFrames=0;
+        retryAt=next+1000;
+      }
+      stamp=next;
       const input = mirror ? reflectedFrame(frame,mirror) : frame;
       const {landmarks}=api.detectForVideo(input,stamp);
       if (full && gl.isContextLost()) throw Error('WebGL');
+      if (black && time>lastSample) {
+        lastSample=time;
+        const view=shoulderView(landmarks,monitor);
+        // A miss breaks the streak, but this Auto run has still seen a foreground body.
+        if (view==='framed') sawFramedBody=true;
+        tinyFrames=sawFramedBody && view==='tiny' ? tinyFrames+1 : 0;
+      }
       return poseResult(mirror ? landmarks.map(originalView) : landmarks,monitor);
     },
   };

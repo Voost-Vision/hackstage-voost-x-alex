@@ -184,7 +184,7 @@ function monitor() {
   saveTests.checked = local;
   let session, detector, mode, reviewing, url, selectedFile, run;
   let phase, raf, generation = 0, lastSample, lastFresh, recordTimer;
-  let frameWatch, lastVideoFrame;
+  let frameWatch, lastVideoFrame, lastFileSample;
   let adjusting = false;
   let body;
 
@@ -559,7 +559,13 @@ function monitor() {
     if (count.textContent !== String(pending)) count.textContent = String(pending);
     byId('total').textContent = total;
     byId('closed').textContent = total - pending;
-    const label = hints === 1 ? 'Vezi 1 indiciu' : hints ? 'Vezi ' + hints + ' indicii' : '';
+    let label = '';
+    if (hints) {
+      const handsOnly = [...suggestions.children].every(card => card.dataset.handsOnly === 'true');
+      label = handsOnly
+        ? (hints === 1 ? '1 posibil X' : hints + ' X-uri posibile') + ' · verifică'
+        : hints === 1 ? 'Vezi 1 indiciu' : 'Vezi ' + hints + ' indicii';
+    }
     if (reviewLink.textContent !== label) reviewLink.textContent = label;
     if (!hints && document.activeElement === reviewLink) canvas.focus({preventScroll:true});
     reviewLink.hidden = possible.hidden = !hints;
@@ -597,7 +603,7 @@ function monitor() {
     const pairs = landmarks.map((points,i) => ({
       landmarks:points, handedness:handedness?.[i]?.[0]?.categoryName, score:handedness?.[i]?.[0]?.score,
     }));
-    const hit = secondary.observe(sample.landmarks,pairs,width,pixels?.length/(4*width),sample.frame/1000);
+    const hit = secondary.observe(sample.landmarks,pairs,width,pixels?.length/(4*width),sample.frame/1000,false,sample.foreground);
     const episode=sample.primary.review(secondary.activePoints,!!hit);
     if (!episode || !pixels) return;
     // Keep the clean, exact frame the worker actually saw, not a later video
@@ -612,9 +618,12 @@ function monitor() {
   function suggest(frame,hit,snapshot,sleeve=false) {
     const card=document.createElement('button'), title=document.createElement('span');
     const when=document.createElement('small'), action=document.createElement('em');
+    const handsOnly=!sleeve && hit.fromHandsOnly===true && hit.ambiguous===true;
     card.className='event';
+    if (handsOnly) card.dataset.handsOnly='true';
     card.setAttribute('aria-describedby','reviewInfo');
     title.textContent=sleeve ? 'Posibil X · verifică mânecile'
+      : handsOnly ? 'Posibil X · verifică mâinile'
       : hit.ambiguous ? 'Brațe suprapuse · asociere incertă' : 'Posibil X · verifică brațele';
     when.textContent=clock(frame)+' · '+hit.held.toFixed(1).replace('.',',')+' s';
     action.textContent='Vezi originalul →';
@@ -625,7 +634,9 @@ function monitor() {
       byId('reviewTitle').textContent='Verifică indiciul';
       byId('frame').replaceChildren(capture(snapshot));
       byId('enhanceSignal').hidden=true;
-      byId('detail').textContent='Indiciu pentru verificare manuală. Urmărește fiecare braț de la umăr la mână. Imaginea trebuie să arate un singur corp cu antebrațele în X în dreptul capului sau deasupra. Închiderea nu generează o alertă.';
+      byId('detail').textContent=handsOnly
+        ? 'Modelele nu confirmă complet poziția coatelor. Verifică brațele în imaginea originală. Urmărește dacă antebrațele aceleiași persoane formează un X la nivelul capului sau deasupra. Indiciul nu generează o semnalare automată.'
+        : 'Indiciu pentru verificare manuală. Urmărește fiecare braț de la umăr la mână. Imaginea trebuie să arate un singur corp cu antebrațele în X în dreptul capului sau deasupra. Închiderea nu generează o alertă.';
       review.returnValue='back';
       review.showModal();
     };
@@ -713,6 +724,19 @@ function monitor() {
     }
   }
 
+  const minVideoInterval = 1000 / 15;
+
+  // First boundary at the earliest permitted analysis, then 80 ms of media
+  // per slot (two frames at 25 fps, four at 50). Leave room for display jitter.
+  // The microsecond allowance only resolves boundaries on rounded media clocks.
+  function videoSlot(seconds) {
+    return Math.floor((seconds * 1000 - minVideoInterval + .001) / 80);
+  }
+
+  video.addEventListener?.('seeking', () => {
+    if (mode === 'video' && frameWatch) frameWatch.latest = null;
+  });
+
   // Keep the animation loop alive for gap reporting even when video stalls.
   // Only the most recently presented frame can still be sampled from video.
   function watchVideoFrames() {
@@ -721,18 +745,24 @@ function monitor() {
     frameWatch = watch;
     function presented(_, metadata) {
       if (frameWatch !== watch) return; // A late callback from before pause or reset.
-      watch.latest = metadata;
+      watch.latest = mode === 'video' && video.seeking ? null : metadata;
       watch.id = video.requestVideoFrameCallback(presented);
     }
     watch.id = video.requestVideoFrameCallback(presented);
   }
 
-  function takeVideoFrame() {
+  function takeVideoFrame(afterGap) {
     const frame = frameWatch ? frameWatch.latest : {mediaTime:video.currentTime};
     if (frameWatch) frameWatch.latest = null;
     if (!Number.isFinite(frame?.mediaTime) || frame.mediaTime === lastVideoFrame?.mediaTime) return;
     if (frame.presentedFrames != null && frame.presentedFrames === lastVideoFrame?.presentedFrames) return;
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    // Never replay skipped slots. A rewind or gap can resume in the same slot.
+    if (mode === 'video') {
+      if (video.seeking) return;
+      if (!afterGap && lastVideoFrame && frame.mediaTime > lastVideoFrame.mediaTime &&
+          videoSlot(frame.mediaTime) === videoSlot(lastVideoFrame.mediaTime)) return;
+    }
     lastVideoFrame = frame;
     return frame;
   }
@@ -752,9 +782,15 @@ function monitor() {
       finish(demoDuration);
       return;
     }
-    if (time - lastSample >= (mode === 'demo' ? 1000 / 30 : 1000 / 15)) {
+    // Keep the file's wall-clock cap independent of whole-ms session time
+    // and gap notices. A notice must not delay the next presented frame.
+    const now = mode === 'video' ? performance.now() : time;
+    const due = mode === 'video' ? now - lastFileSample >= minVideoInterval - 1e-7
+      : time - lastSample >= (mode === 'demo' ? 1000 / 30 : minVideoInterval);
+    if (due) {
       try {
-        const current = mode !== 'demo' && takeVideoFrame();
+        const afterGap = time - lastFresh > 900;
+        const current = mode !== 'demo' && takeVideoFrame(afterGap);
         if (mode === 'demo') {
           lastSample = time;
           drawScene(raw, time / 1000);
@@ -763,21 +799,25 @@ function monitor() {
           observe(result, time);
           updateTime(time);
         } else if (current) {
+          if (mode === 'video') lastFileSample = now;
           lastSample = lastFresh = time;
           if (mode==='camera' && markX.disabled) {
             markX.disabled = false;
             markFeedback.textContent = 'Imagine reluată · proba a avut o întrerupere';
           }
-          const frame = mode === 'video' ? Math.round(current.mediaTime * 1000) : time;
+          // Keep the full presentation time for decisions, whole ms for the UI and journal.
+          const seconds = mode === 'video' ? current.mediaTime : time / 1000;
+          const frame = mode === 'video' ? Math.round(seconds * 1000) : time;
           renderVideo();
           if (!adjusting) {
-            const sample = {frame};
+            const foreground = !drone && (mode === 'camera' || mode === 'video') && pose.model.focus === true;
+            const sample = {frame,foreground};
             hands.sample(raw, data => checkHands(sample, data));
             if (run?.recording) run.poseModel(pose.model.variant,Boolean(pose.warning),pose.select.value);
             const started = performance.now();
             const pixels = analysisFrame(video, analysis.crop, analysis.size, input);
-            const {poses, people, landmarks} = pose.run(pixels, frame / 1000, canvas);
-            const result = detector.observe(poses, frame / 1000);
+            const {poses, people, landmarks} = pose.run(pixels, seconds, canvas);
+            const result = detector.observe(poses, seconds);
             if (mode==='camera' && run?.recording) recent.observe(run.recordingMs,landmarks,result);
             sample.landmarks = landmarks;
             sample.primary = episodes.frame(frame,landmarks,raw.canvas,result);
@@ -796,7 +836,7 @@ function monitor() {
             displayMotion(landmarks, result, frame);
           }
           updateTime(frame);
-        } else if (time - lastFresh > 900) {
+        } else if (afterGap && time - lastSample >= minVideoInterval) {
           lastSample = time;
           clearFeedback();
           if (mode==='camera' && !markX.disabled) {
@@ -863,7 +903,7 @@ function monitor() {
     selectedFile = mode==='video' ? file ?? selectedFile : undefined;
     session = new Session(mode);
     detector = new Detector();
-    lastSample = -Infinity;
+    lastSample = lastFileSample = -Infinity;
     lastVideoFrame = null;
     lastFresh = 0;
     reviewing = null;

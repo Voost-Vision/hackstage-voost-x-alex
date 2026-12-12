@@ -1,10 +1,11 @@
 import {distance} from './geometry.js';
-import {handEvidence} from './hand-evidence.js';
+import {CrossHold,handEvidence,raisedHands} from './hand-evidence.js';
 import {Detector,holdSeconds} from './detector.js';
 
 // A second, operator-only observation channel. Never merge its observations
 // into the automatic detector. The hand model can disagree on left/right
 // when the forearms occlude each other, even at high confidence.
+const xy = ([x,y]) => ({x,y});
 const sub = (a,b) => [a[0]-b[0], a[1]-b[1]];
 const det = (a,b) => a[0]*b[1]-a[1]*b[0];
 const dot = (a,b) => a[0]*b[0]+a[1]*b[1];
@@ -79,7 +80,7 @@ export function pairedArms(poses,hands,width,height,diagnostic={}) {
   return match;
 }
 
-// Both review methods see the same monitor. Keep one card per continuous
+// All review methods see the same monitor. Keep one card per continuous
 // crossing, even if gloves, sleeves and fingers become visible in turn.
 export class ReviewEpisodes {
   constructor() { this.reset(); }
@@ -126,31 +127,43 @@ export class ReviewEpisodes {
         row.episode.rest ??= ms;
         if (ms-row.episode.rest>=850) row.episode={};
       }
-      // Capture the episode, not the current occupant of this position.
-      // A late worker reply must never release or replace a newer gesture.
-      bodies.push({elbows:arms.slice(0,2),episode:row.episode});
+      // Capture this episode for delayed replies. Preserve the start of
+      // a release in the next frame only if Pose actually saw both arms.
+      if (row.latest && arms.every(Boolean)) row.latest.nextArms=ms;
+      row.latest={shoulders:[a,b],elbows:arms.slice(0,2),episode:row.episode};
+      bodies.push(row.latest);
     }
-    // Both review methods and Pose use these exact same monitor elbows.
     const review=(points,trigger,automatic=false)=>{
       if (!points) return false;
-      const body=bodies.find(({elbows})=>elbows.every((p,i)=>p && distance(p,points[i])<1e-6));
-      return this.observe(ms,points,trigger,automatic,body?.episode);
+      // The worker measured these exact shoulders in this frame. Never
+      // substitute elbows or search current tracks for a delayed reply.
+      let body;
+      if (Array.isArray(points)) {
+        body=bodies.find(({elbows})=>elbows.every((p,i)=>p && distance(p,points[i])<1e-6));
+      } else {
+        const matches=bodies.filter(({shoulders})=>shoulders.every((p,i)=>
+          points.shoulders?.[i] && distance(p,points.shoulders[i])<1e-6));
+        if (matches.length!==1 || automatic) return false;
+        body=matches[0];
+      }
+      return this.observe(ms,points,trigger,automatic,body?.episode,body?.nextArms);
     };
     const events=result.events.filter(({points})=>review(points,false,true));
     for (const {points} of result.active) review(points,false);
     return {events,review};
   }
 
-  observe(ms,points,trigger,automatic=false,episode) {
+  observe(ms,points,trigger,automatic=false,episode,nextArms) {
     if (!points) return false;
     if (!episode) {
+      if (!Array.isArray(points)) return false;
       this.tracks=this.tracks.filter(row=>ms-row.ms<=850);
       const center=midpoint(points[0],points[1]);
       const size=Math.max(distance(points[0],points[1]),distance(points[2],points[3]));
       episode=this.track(ms,center,size).episode;
     }
     // Only evidence captured during the apparent rest may interrupt it.
-    if (episode.rest!==undefined && ms>=episode.rest) episode.rest=undefined;
+    if (episode.rest!==undefined && ms>=episode.rest) episode.rest=nextArms;
     if (episode.automatic) return false;
     if (automatic) {
       episode.card?.remove();
@@ -167,6 +180,8 @@ export class ReviewEpisodes {
 export class CrossReview {
   constructor(){this.reset()}
   reset(){
+    this.hold=new CrossHold();
+    this.lastRaised=null;
     this.last=null;
     this.activePoints=null;
     this.paused=false;
@@ -179,10 +194,35 @@ export class CrossReview {
     this.end=-Infinity;
     this.interval=0;
   }
-  observe(poses,hands,width,height,time,primary=false) {
+  observe(poses,hands,width,height,time,primary=false,foreground=false) {
     if (!Number.isFinite(time)) { this.reset(); return null; }
     this.activePoints=null;
     if (time<=this.end) return null;
+    const hit=this.#observeArms(poses,hands,width,height,time,primary);
+    if (foreground!==true || !Array.isArray(poses) || poses.length!==1) {
+      if (this.lastRaised!==null) this.hold.reset();
+      this.lastRaised=null;
+      return hit;
+    }
+    const evidence=primary ? null : raisedHands(poses,hands,width,height);
+    // Pose can observe a complete release between two worker samples.
+    // Rearm the clock, leaving the decision to show a new card to the episode.
+    if (evidence) {
+      if (this.lastRaised!==null && time-this.lastRaised+1e-9>=.85) this.hold.reset();
+      this.lastRaised=time;
+    }
+    const hint=this.hold.observe(evidence && {
+      shoulders:evidence.shoulders.map(xy), wrists:evidence.wrists.map(xy),
+      cross:xy(evidence.cross), s:evidence.s,
+    },time,primary);
+    if (hit || !evidence) return hit;
+    if (hint || !this.activePoints) {
+      this.activePoints={shoulders:evidence.shoulders,wrists:evidence.wrists};
+    }
+    return hint ? {fromHandsOnly:true,ambiguous:true,held:hint.held} : null;
+  }
+
+  #observeArms(poses,hands,width,height,time,primary) {
     const step=time-this.end;
     const limit=Math.min(.45,Math.max(.25,1.5*this.interval));
     this.interval=step<=.45+1e-9 ? step : 0;
