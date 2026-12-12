@@ -6,6 +6,13 @@ import {Detector} from '../detector.js';
 import {signalRegion} from '../detail.js';
 import {armChains} from '../hands.js';
 
+test('transparent pixels cannot inherit a previously analysed sector',()=>{
+  const video={videoWidth:1920,videoHeight:1080};
+  const context={canvas:{width:960,height:540},globalCompositeOperation:'source-over',
+    drawImage(){assert.equal(this.globalCompositeOperation,'copy');}};
+  analysisFrame(video,cropFor(1920,1080,2,.75,.5),{width:960,height:540},context);
+});
+
 test('Pose gets the decoded frame up to UHD in either orientation, separately from the monitor', () => {
   const analysis = new AnalysisResolution();
   for (const [w,h] of [[3840,2160],[2160,3840],[1280,720],[720,1280],[640,480],[481,641]]) {

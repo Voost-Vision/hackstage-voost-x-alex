@@ -94,6 +94,7 @@ export function analysisFrame(video, crop, {width, height}, context) {
   const {canvas} = context;
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
+  context.globalCompositeOperation = 'copy';
   context.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
   return canvas;
 }
@@ -106,6 +107,7 @@ export function drawVideoFrame(canvas, context, video, crop = cropFor(video.vide
     canvas.height = height;
     canvas.parentElement?.classList.toggle('portrait', height > width);
   }
+  context.globalCompositeOperation = 'copy';
   if (crop.w === w && crop.h === h) context.drawImage(video, 0, 0, width, height);
   else context.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
 }
@@ -119,6 +121,7 @@ export function drawOverview(canvas, video, crop) {
     canvas.height = height;
   }
   const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,width,height);
   ctx.drawImage(video, 0, 0, width, height);
   const x = crop.x * width / w, y = crop.y * height / h;
   const rw = crop.w * width / w, rh = crop.h * height / h;

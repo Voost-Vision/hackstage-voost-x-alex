@@ -136,6 +136,20 @@ test('a missing recognizer or worker leaves pose drawing active and does not req
   assert.equal(ctx.dots.length,3);
 });
 
+test('a slow pose redraw drops fingers even before their expiry timer gets CPU time', t => {
+  let time=50;
+  t.mock.method(performance,'now',()=>time);
+  const {ctx,overlay,workers,raw}=fixture(t);
+  workers[0].send({ready:true});
+  overlay.sample(raw);
+  workers[0].send(result);
+  assert.equal(ctx.dots.length,21);
+  time+=205;
+  overlay.showPose([arm],monitor);
+  assert.equal(ctx.dots.length,3);
+  assert.equal(ctx.labels.length,0);
+});
+
 test('a late result cannot revive fingers and a stalled worker cannot freeze the last hand on screen', t => {
   let time = 100;
   t.mock.method(performance,'now',() => time);

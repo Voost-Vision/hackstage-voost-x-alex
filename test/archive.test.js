@@ -190,6 +190,31 @@ function syntheticCamera(t) {
   return {getVideoTracks:()=>[video],getTracks:()=>[video,{kind:'audio'}]};
 }
 
+test('a failed manual checkpoint keeps the recorder alive and the final clip and marks intact', async t=>{
+  const {run,read,root}=await fixture(t);
+  const camera=syntheticCamera(t), a=run('camera');
+  a.camera(camera);
+  await a.queue;
+  const request=a.request;
+  let fault=true;
+  a.request=(path,...args)=>{
+    if (path.endsWith('/report') && fault) {
+      fault=false;
+      throw Error('temporary');
+    }
+    return request(path,...args);
+  };
+  a.markX();
+  await a.queue;
+  const active=a.recording;
+  if(active) a.recorder.emit('after');
+  await a.finish('stop',true);
+  assert.equal(active,true);
+  assert.equal((await read(a.id)).manual_marks.length,1);
+  assert.equal(await readFile(join(root,a.id,'camera.webm'),'utf8'),'afterend');
+  assert.equal(a.messages.at(-1)[0],'saved');
+});
+
 test('manual X marks use the video clock even with zero detections and survive finalization',async t=>{
   const {run,read,root} = await fixture(t);
   const camera = syntheticCamera(t);

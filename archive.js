@@ -67,7 +67,7 @@ export class ArchiveRun {
     if (this.report.archive_error) return;
     const text = this.closing ? 'Se finalizează · așteaptă confirmarea' : this.recorder ? 'Înregistrare fără microfon' :
       this.report.source==='video' && !this.originalSaved ? 'Copiere original' : 'Jurnal activ';
-    this.notify('pending',text,this.id,this.bytes);
+    this.notify('pending',text+(this.journalDelayed?' · Jurnal în așteptare':''),this.id,this.bytes);
   }
   error(message) {
     this.report.errors.push({at_ms:this.elapsed(),message});
@@ -195,9 +195,23 @@ export class ArchiveRun {
       this.scheduled = false;
       if (!this.id || (!final && this.closing)) return;
       if (!final) this.report.duration_ms = this.elapsed();
-      const result = await this.request('/'+this.id+(final?'/finish':'/report'),
-        {report:this.report,bytes:this.bytes});
-      if (!final) return;
+      const body = {report:this.report,bytes:this.bytes};
+      if (!final) {
+        try {
+          await this.request('/'+this.id+'/report',body);
+        } catch (error) {
+          if (this.report.source!=='camera' || this.report.archive_error) throw error;
+          // A checkpoint is a replaceable snapshot. Keep the camera and its
+          // byte queue alive. The next report and finish include all marks.
+          if (!this.journalDelayed) this.error('Jurnal temporar neconfirmat');
+          this.journalDelayed = true;
+          this.progress();
+          return;
+        }
+        this.journalDelayed = false;
+        return;
+      }
+      const result = await this.request('/'+this.id+'/finish',body);
       if (result.archive !== 'saved' || result.id !== this.id || result.bytes !== this.bytes) {
         this.failed('Arhivă incompletă');
         return;

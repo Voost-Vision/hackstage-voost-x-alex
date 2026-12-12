@@ -168,6 +168,7 @@ export class HandOverlay {
         if (time === null) return;
         const remaining = 180 - (performance.now() - time);
         clearTimeout(this.expiry);
+        this.freshUntil = time + 180;
         this.hands = remaining > 0 ? handViews(data) : [];
         if (this.hands.length) {
           this.expiry = setTimeout(() => { this.hands = []; this.paint(); }, remaining);
@@ -200,6 +201,7 @@ export class HandOverlay {
   }
 
   paint() {
+    if (this.hands.length && performance.now() >= this.freshUntil) this.hands = [];
     drawTracking(this.ctx,this.arms,this.hands);
     const message = states[this.state] || (this.failed ? 'Doar brațe · modelul mâinilor indisponibil'
       : !this.loaded ? 'Se încarcă modelul mâinilor…'

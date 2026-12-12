@@ -219,6 +219,7 @@ function monitor() {
     const hidden = !run?.recording;
     if (recording.hidden === hidden) return;
     recording.hidden = markX.hidden = hidden;
+    markX.disabled = false;
     byId('clock').hidden = !hidden;
     stop.textContent = hidden ? 'Oprește' : 'Oprește și salvează';
     markFeedback.textContent = '';
@@ -533,6 +534,10 @@ function monitor() {
         } else if (video.readyState >= 2 && video.videoWidth && video.videoHeight && video.currentTime !== lastMediaTime) {
           lastMediaTime = video.currentTime;
           lastFresh = time;
+          if (mode==='camera' && markX.disabled) {
+            markX.disabled = false;
+            markFeedback.textContent = 'Imagine reluată · proba a avut o întrerupere';
+          }
           const frame = mode === 'video' ? Math.round(lastMediaTime * 1000) : time;
           renderVideo();
           if (!adjusting) {
@@ -548,6 +553,15 @@ function monitor() {
           }
           updateTime(frame);
         } else if (time - lastFresh > 900) {
+          if (mode==='camera' && !markX.disabled) {
+            session.frameGap = true;
+            markX.disabled = true;
+            markFeedback.textContent = 'Imagine întreruptă · marcajele sunt suspendate';
+            if (run && !run.closing) {
+              run.report.interruptions.push({reason:'frame-gap',at_ms:time,recording_ms:run.recordingMs});
+              run.checkpoint();
+            }
+          }
           if (!framingBar.hidden) {
             run?.error('Imagine întreruptă');
             clearFraming();
@@ -662,6 +676,7 @@ function monitor() {
   }
 
   function halt(message, isError = false, reason = 'stop') {
+    if (reason==='stop' && session.frameGap) reason='frame-gap';
     const completed = !isError && reason==='stop' && phase==='playing';
     if (completed) session.finish(session.elapsed());
     else session.pause();
