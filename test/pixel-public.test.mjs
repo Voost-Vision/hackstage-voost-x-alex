@@ -7,6 +7,9 @@ import {PoseControl} from '../vision.js';
 
 const demo = 'https://voost-x-demo.voostvision.ro';
 const shortDemo = 'https://x.voostvision.ro';
+const site = 'https://voostvision.ro';
+const directory = site + '/voost-x/';
+const script = directory + 'app.js';
 const laptop = 'http://localhost:8796';
 
 function element() {
@@ -23,13 +26,13 @@ function element() {
   return el;
 }
 
-async function openPage(t, href, moduleOrigin = href) {
+async function openPage(t, href, moduleUrl = new URL('app.js', href).href) {
   const ui = {}, pixels = [];
   const byId = id => ui[id] ??= element();
   byId('poseMode').options = ['auto','full','lite','heavy'].map(value => ({value}));
-  // Give app.js and the document independent origins, while reading all code from disk.
+  // Isolate Node's module cache per test without changing the URL seen by app.js.
   const file = new URL('../app.js', import.meta.url);
-  const app = new URL('/app.js?case=' + encodeURIComponent(t.name), moduleOrigin).href;
+  const app = moduleUrl + '#case=' + encodeURIComponent(t.name);
   const hooks = registerHooks({
     resolve(name, context, next) {
       if (name === app) return {url:app, shortCircuit:true};
@@ -39,7 +42,8 @@ async function openPage(t, href, moduleOrigin = href) {
     },
     load(url, context, next) {
       if (url !== app) return next(url, context);
-      return {format:'module',source:readFileSync(file,'utf8'),shortCircuit:true};
+      const source = 'import.meta.url = ' + JSON.stringify(moduleUrl) + ';\n' + readFileSync(file,'utf8');
+      return {format:'module',source,shortCircuit:true};
     },
   });
   const camera = t.mock.fn(async () => { throw Error('unexpected camera access'); });
@@ -61,14 +65,15 @@ async function openPage(t, href, moduleOrigin = href) {
   return {ui,pixels};
 }
 
-for (const origin of [demo, shortDemo]) {
-  test(origin + ' prepares rapid photos without a query, camera access, models or REC', async t => {
-    const {ui,pixels} = await openPage(t, origin + '/');
+for (const page of [demo + '/', shortDemo + '/', directory, directory + 'index.html']) {
+  test(page + ' prepares rapid photos without a query, camera access, models or REC', async t => {
+    const {ui,pixels} = await openPage(t, page);
     assert.equal(ui.source.dataset.source, 'camera');
     assert.equal(ui.poseMode.disabled, true);
     assert.equal(ui.pixelEnabled.checked, true);
     assert.equal(ui.pixelStatus.textContent, 'Pregătit');
-    assert.deepEqual(pixels.sort(), [origin + '/pixel-alert.js', origin + '/pixel-zoom.js']);
+    const base = new URL('.', page).href;
+    assert.deepEqual(pixels.sort(), [base + 'pixel-alert.js', base + 'pixel-zoom.js']);
     assert.equal(ui.archive.hidden, true);
     assert.equal(ui.saveTests.checked, false);
     assert.equal(ui.recording.hidden, true);
@@ -76,13 +81,20 @@ for (const origin of [demo, shortDemo]) {
   });
 }
 
-for (const origin of [
-  'http://voost-x-demo.voostvision.ro', demo + ':8443', demo + '.example',
-  'http://x.voostvision.ro', shortDemo + ':8443', shortDemo + '.example',
-  'https://other.voostvision.ro',
+for (const [page, moduleUrl] of [
+  ['http://voost-x-demo.voostvision.ro/'], [demo + ':8443/'], [demo + '.example/'],
+  ['http://x.voostvision.ro/'], [shortDemo + ':8443/'], [shortDemo + '.example/'],
+  ['https://other.voostvision.ro/'],
+  ['http://voostvision.ro/voost-x/'], [site + ':8443/voost-x/'], [site + '.example/voost-x/'],
+  [site + '/'], [site + '/', script], [site + '/voost-x', script], [site + '/voost-x-extra/', script],
+  [directory + 'other.html', script], [directory + 'nested/', script],
+  [directory, site + '/app.js'], [directory, directory + 'other.js'], [directory, script + '?v=1'],
+  [directory, shortDemo + '/app.js'], [directory, site + ':8443/voost-x/app.js'],
+  [directory, 'http://voostvision.ro/voost-x/app.js'],
 ]) {
-  test('neither rapid=1 nor manual opt-in enables pixel modules on ' + origin, async t => {
-    const {ui,pixels} = await openPage(t, origin + '/?rapid=1');
+  const label = moduleUrl ? page + ' with ' + moduleUrl : page;
+  test('neither rapid=1 nor manual opt-in enables pixel modules on ' + label, async t => {
+    const {ui,pixels} = await openPage(t, page + '?rapid=1', moduleUrl);
     assert.equal(ui.source.dataset.source, 'demo');
     ui.camera.onclick();
     ui.pixelEnabled.checked = true;
@@ -98,7 +110,7 @@ for (const [page, origin] of [
   [demo, laptop], [laptop, demo], [laptop, 'http://localhost:8797'],
 ]) {
   test(page + ' rejects pixel modules relative to app.js from ' + origin, async t => {
-    const {ui,pixels} = await openPage(t, page + '/?rapid=1', origin);
+    const {ui,pixels} = await openPage(t, page + '/?rapid=1', origin + '/app.js');
     assert.equal(ui.source.dataset.source, 'camera');
     assert.equal(ui.pixelEnabled.checked, false);
     assert.match(ui.pixelStatus.textContent, /indisponibil/i);
