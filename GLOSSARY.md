@@ -2,11 +2,18 @@
 
 - **Semn X** — intersecția antebrațelor aceluiași participant rămâne deasupra capului sau la nivelul lui cel puțin 1,2 s. Poate acoperi fața.
 - **Asociere ambiguă** — lipsește legătura unui braț cu corpul sau există repere revendicate de mai multe siluete. Detectorul automat se abține când observă conflictul. Un indiciu poate rămâne pentru verificare manuală.
-- **Semnalare** — un moment propus operatorului pentru verificare.
-- **Mâini live** — marcaje temporare pe monitor pentru brațe și degete. „Pumn”, „Palmă deschisă” și „Mână” descriu imaginea și nu declanșează semnalări.
-- **Indiciu** — cadru care merită privit de operator pe baza palmelor sau a contururilor mânecilor. Rămâne separat de lista și exportul semnalărilor.
+- **X în observare** — detectorul urmărește o intersecție compatibilă. „X menținut” cere cel puțin 1,2 s și minimum șase observații acceptate.
+- **Continuitate** — legătura dintre observațiile aceleiași posturi. Timpul lipsă nu se adună. După mai mult de 0,45 s fără asociere, măsurarea reîncepe.
+- **Semnalare** — un moment propus operatorului pentru verificare. Menținerea aceluiași X nu generează o semnalare la fiecare cadru.
+- **Model de postură** — opțiunea prin care se estimează articulațiile. Pe laptopul local, „Automat” încearcă Heavy pentru o persoană, iar „Full GPU” analizează un prim-plan oglindit. „Heavy GPU · grup” și „Lite CPU” caută cel mult patru posturi. Pe mobil, Lite este alegerea inițială.
+- **Schelet** — desen opțional al posturii, independent de „Mâini live”. Turcoaz continuu indică repere clare, iar chihlimbar punctat indică incertitudine. Desenul nu confirmă apartenența brațelor la aceeași persoană.
+- **Mâini live** — marcaje temporare pentru cel mult două mâini. Când scheletul este ascuns, pot apărea și segmentele brațelor. „Pumn”, „Palmă deschisă” și „Mână” descriu imaginea și nu declanșează semnalări.
+- **Indiciu** — cadru care merită privit de operator pe baza palmelor sau a contururilor mânecilor. Butonul de lângă ceas duce la cel mai recent indiciu. Aceste cadre rămân separate de lista și exportul semnalărilor.
 - **Cadru individual** — încadrare pentru o singură persoană, cu lateralele decupate și zona analizată indicată în verde în miniatură.
+- **Pregătirea modelului** — încărcarea modelului și prima analiză de probă. Pe laptopul local, „Automat” și „Full GPU” o fac înainte de a cere acces la cameră.
+- **REC** — înregistrarea camerei fără microfon. Cronometrul pornește odată cu înregistrarea, care poate începe înainte de analiza X.
 - **Marcaj manual** — momentul din înregistrare când apeși „Am făcut X”, chiar dacă detectorul nu semnalează nimic. Este o indicație pentru revizuirea filmării și se păstrează separat de semnalări.
+- **Diagnostic local** — secțiune opțională a jurnalului de înregistrare a camerei. Rezumă pe secunde cadrele analizate, prezența unui posibil X și eventualele probleme de vizibilitate. Lipsește din exportul anonim.
 - **Zoom digital** — decupajul de 1–12× ales din sursă pentru analiză și afișare.
 - **Analiză X** — dimensiunea în pixeli a imaginii primite de modelul de postură. Poate diferi de dimensiunea sursei și de cea a monitorului.
 - **Claritate** — intensitatea 0–100 a filtrului live și a estimării AI pe cadru fix. Afectează numai imaginea de verificare.
