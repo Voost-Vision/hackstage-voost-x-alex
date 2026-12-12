@@ -1,5 +1,5 @@
 // Pure illustration. No state or annotation is passed to the detector.
-function drawScene(ctx, seconds) {
+export function drawScene(ctx, seconds) {
   const c = ctx, t = seconds, {sin, cos, PI} = Math;
   const smooth = (a,b) => {
     const u = Math.max(0, Math.min(1,(t-a)/(b-a)));

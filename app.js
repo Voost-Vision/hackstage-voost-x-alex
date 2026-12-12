@@ -1,0 +1,445 @@
+import { drawScene } from './scene.js';
+import { Detector } from './detector.js';
+import { makeCameraModel } from './vision.js';
+
+const zone = 'Scena Nord';
+const demoDuration = 60000;
+
+export class Session {
+  constructor(source, now = () => performance.now()) {
+    this.source = source;
+    this.now = now;
+    this.events = [];
+    this.started = null;
+    this.duration = 0;
+    this.complete = false;
+  }
+  start() {
+    this.started ??= this.now();
+  }
+  elapsed() {
+    return Math.round(this.duration + (this.started === null ? 0 : this.now() - this.started));
+  }
+  pause() {
+    this.duration = this.elapsed();
+    this.started = null;
+  }
+  shown(frame) {
+    this.events.push({zone, frame_ms: Math.round(frame), shown_ms: this.elapsed()});
+  }
+  finish(duration) {
+    this.pause();
+    this.duration = duration;
+    this.complete = true;
+  }
+  export() {
+    return {
+      source: this.source,
+      status: this.complete ? 'complete' : 'interrupted',
+      duration_ms: this.elapsed(),
+      events: this.events.map(event => ({...event})),
+    };
+  }
+}
+
+const clock = ms => {
+  const seconds = Math.floor(ms / 1000);
+  return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+};
+const labels = {demo: 'Simulare', camera: 'Cameră', video: 'Video local'};
+const tips = {
+  demo: ['Simulare de un minut', 'Urmărește marcajele de pe umeri, coate și încheieturi. Un X menținut aproximativ 1,2 s apare în lista de verificare. Dansul și obstacolele pot ascunde gesturile.'],
+  camera: ['Cameră pe dispozitiv', 'Alege camera și pornește analiza. Ține ambii umeri, coatele și mâinile în cadru. Încrucișează antebrațele în X timp de cel puțin 1,2 s.'],
+  video: ['Fișier de pe dispozitiv', 'Apasă Pornește pentru a analiza filmarea la viteza normală. Cadrele întunecate, distanța și suprapunerile pot ascunde gesturi.'],
+};
+
+function monitor() {
+  const byId = id => document.getElementById(id);
+  const canvas = byId('screen'), context = canvas.getContext('2d', {willReadFrequently: true});
+  const video = byId('video'), progress = document.querySelector('progress');
+  const play = byId('play'), stop = byId('stop'), device = byId('device');
+  const review = byId('review'), items = byId('items');
+  const buttons = {demo: byId('demo'), camera: byId('camera'), video: byId('load')};
+  let session, detector, mode, reviewing, model, url;
+  let phase, raf, generation = 0, lastSample, lastMediaTime, lastFresh;
+  video.muted = true;
+  video.playsInline = true;
+
+  window.voostExport = () => session.export();
+  byId('export').onclick = () => {
+    const file = new Blob([JSON.stringify(session.export(), null, 2)], {type:'application/json'});
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = 'voost-x-' + mode + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  };
+
+  function indicate(state, quality = '', warning = false) {
+    const node = byId('state');
+    if (node.textContent !== state) node.textContent = state;
+    if (byId('quality').textContent !== quality) byId('quality').textContent = quality;
+    node.parentElement.dataset.warn = String(warning);
+  }
+
+  function notice(message = '') {
+    byId('notice').hidden = !message;
+    byId('notice').textContent = message;
+  }
+
+  function updateTime(ms) {
+    const value = clock(ms);
+    if (byId('clock').textContent !== value) byId('clock').textContent = value;
+    if (mode === 'camera') return;
+    const length = mode === 'demo' ? demoDuration : video.duration * 1000;
+    const known = Number.isFinite(length) && length > 0;
+    byId('duration').textContent = known ? clock(Math.round(length)) : '––:––';
+    progress.max = known ? length / 1000 : 1;
+    progress.value = known ? ms / 1000 : 0;
+  }
+
+  function controls(next) {
+    phase = next;
+    const camera = mode === 'camera', running = phase === 'playing', busy = phase === 'loading';
+    play.hidden = camera && (running || busy);
+    play.disabled = busy;
+    play.textContent = busy ? 'Se încarcă…' : running ? 'Pauză' : phase === 'paused' ? 'Continuă'
+      : phase === 'finished' ? 'Reia' : camera ? 'Pornește camera' : 'Pornește';
+    byId('restart').hidden = progress.hidden = byId('duration').hidden = camera;
+    byId('restart').disabled = busy;
+    byId('devices').hidden = byId('flip').hidden = !camera;
+    byId('flip').disabled = device.disabled = busy;
+    stop.hidden = !camera || !(running || busy);
+  }
+
+  function counts() {
+    const pending = items.childElementCount;
+    const total = session.events.length;
+    byId('count').textContent = pending;
+    byId('total').textContent = total;
+    byId('closed').textContent = total - pending;
+    byId('empty').hidden = pending > 0;
+    byId('emptyTitle').textContent = total ? 'Toate semnalele au fost închise' : 'Niciun semnal';
+  }
+
+  function capture(source) {
+    const copy = document.createElement('canvas');
+    copy.width = source.width;
+    copy.height = source.height;
+    copy.getContext('2d').drawImage(source, 0, 0);
+    return copy;
+  }
+
+  function mark(ctx, points) {
+    ctx.save();
+    ctx.strokeStyle = '#bdfa6a';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.shadowColor = '#111';
+    ctx.shadowBlur = 4;
+    ctx.beginPath();
+    for (const i of [2,3]) {
+      ctx.moveTo(...points[i]);
+      ctx.lineTo(...points[i+2]);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function flag(frame, points) {
+    const card = document.createElement('button');
+    card.className = 'event';
+    const snapshot = capture(canvas);
+    mark(snapshot.getContext('2d'), points);
+    const label = document.createElement('span');
+    label.textContent = 'Posibil gest X';
+    const location = document.createElement('small'), action = document.createElement('em');
+    location.textContent = zone + ' · ' + clock(frame);
+    action.textContent = labels[mode] + ' · Verifică →';
+    label.append(location, action);
+    card.append(snapshot, label);
+    card.onclick = () => {
+      reviewing = card;
+      byId('frame').replaceChildren(capture(snapshot));
+      byId('detail').textContent = labels[mode] + ' · ' + location.textContent +
+        ' · Verifică imaginea. Închiderea actualizează doar lista locală.';
+      review.returnValue = 'back';
+      review.showModal();
+    };
+    items.prepend(card);
+    session.shown(frame);
+    counts();
+  }
+
+  review.onclose = () => {
+    if (reviewing && ['verified','dismiss'].includes(review.returnValue)) {
+      reviewing.remove();
+      counts();
+      (items.firstElementChild || (play.hidden ? stop : play)).focus({preventScroll: true});
+    }
+    reviewing = null;
+    byId('frame').replaceChildren();
+  };
+
+  function observe(result, frame, incomplete = false) {
+    for (const event of result.events) flag(frame, event.points);
+    for (const {points} of result.active) mark(context, points);
+    if (!result.visible) {
+      indicate('Vizibilitate insuficientă', 'Umerii, coatele sau mâinile nu se văd clar', true);
+    } else if (result.active.length) {
+      const held = Math.max(...result.active.map(item => item.held));
+      indicate(held >= 1.19 ? 'X menținut' : 'Gest X în observare',
+        incomplete ? 'Vizibilitate parțială' : 'Verificare manuală', incomplete);
+    } else {
+      indicate('Monitorizare', incomplete ? 'Vizibilitate parțială' : 'Brațe vizibile', incomplete);
+    }
+  }
+
+  function tick() {
+    if (phase !== 'playing') return;
+    const time = session.elapsed();
+    if (mode === 'demo' && time >= demoDuration) {
+      finish(demoDuration);
+      return;
+    }
+    if (time - lastSample >= (mode === 'demo' ? 1000 / 30 : 1000 / 15)) {
+      lastSample = time;
+      try {
+        if (mode === 'demo') {
+          drawScene(context, time / 1000);
+          observe(detector.step(context.getImageData(0, 0, canvas.width, canvas.height), time / 1000), time);
+          updateTime(time);
+        } else if (video.readyState >= 2 && video.videoWidth && video.currentTime !== lastMediaTime) {
+          lastMediaTime = video.currentTime;
+          lastFresh = time;
+          const frame = mode === 'video' ? Math.round(lastMediaTime * 1000) : time;
+          const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+          const width = Math.round(video.videoWidth * scale), height = Math.round(video.videoHeight * scale);
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+            canvas.parentElement.classList.toggle('portrait', height > width);
+          }
+          context.drawImage(video, 0, 0, width, height);
+          const {poses, people} = model.run(canvas, frame / 1000);
+          const result = detector.observe(poses, frame / 1000);
+          observe(result, frame, result.visible < people);
+          updateTime(frame);
+        } else if (time - lastFresh > 900) {
+          indicate('Imagine întreruptă', 'Nu sunt disponibile cadre noi', true);
+          context.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      } catch {
+        fail('Analiza cadrului a eșuat. Reîncearcă sau schimbă sursa.');
+        return;
+      }
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  function release() {
+    generation++;
+    cancelAnimationFrame(raf);
+    video.pause();
+    if (video.srcObject) {
+      for (const track of video.srcObject.getTracks()) track.stop();
+      video.srcObject = null;
+    }
+    model?.close();
+    model = null;
+  }
+
+  function reset(source, file) {
+    release();
+    if (url && (file || source !== 'video')) {
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+      url = null;
+    }
+    mode = source;
+    session = new Session(mode);
+    detector = new Detector();
+    lastSample = lastMediaTime = -Infinity;
+    lastFresh = 0;
+    reviewing = null;
+    if (review.open) review.close('back');
+    byId('frame').replaceChildren();
+    items.replaceChildren();
+    counts();
+    for (const [key, button] of Object.entries(buttons)) {
+      button.setAttribute('aria-pressed', String(mode === key));
+    }
+    byId('source').textContent = (zone + ' · ' + labels[mode]).toUpperCase();
+    byId('source').dataset.source = mode;
+    byId('mode').textContent = tips[mode][0];
+    byId('hint').textContent = tips[mode][1];
+    canvas.width = 960;
+    canvas.height = 540;
+    canvas.parentElement.classList.remove('portrait');
+    controls('ready');
+    indicate('Pregătit', mode === 'demo' ? 'Imagini simulate' : '');
+    if (mode === 'demo') {
+      drawScene(context, 0);
+      notice();
+    } else if (mode === 'camera') {
+      notice('Camera este oprită. Alege sursa și apasă „Pornește camera”.');
+      listCameras(generation);
+    } else {
+      if (file) {
+        url = URL.createObjectURL(file);
+        video.src = url;
+      } else {
+        video.currentTime = 0;
+      }
+      notice('Video local selectat. Apasă „Pornește”.');
+    }
+    updateTime(0);
+  }
+
+  function finish(ms) {
+    session.finish(ms);
+    release();
+    updateTime(ms);
+    controls('finished');
+    indicate('Redare încheiată', 'Verifică lista de semnale');
+  }
+
+  function pause() {
+    session.pause();
+    cancelAnimationFrame(raf);
+    video.pause();
+    controls('paused');
+    indicate('Pauză', 'Analiză suspendată');
+  }
+
+  function halt(message, isError = false) {
+    session.pause();
+    release();
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    controls('stopped');
+    notice(message);
+    indicate(isError ? 'Analiză întreruptă' : 'Cameră oprită', '', isError);
+  }
+
+  function fail(message) {
+    halt(message, true);
+  }
+
+  async function listCameras(token) {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const inputs = (await navigator.mediaDevices.enumerateDevices())
+        .filter(input => input.kind === 'videoinput' && input.deviceId);
+      if (token !== generation) return;
+      const selected = device.value;
+      device.length = 2;
+      inputs.forEach((input, index) => {
+        device.add(new Option(input.label || 'Camera ' + (index + 1), input.deviceId));
+      });
+      device.value = selected;
+      if (!device.value) device.value = 'user';
+    } catch { /* The front/back choices also work without a device list. */ }
+  }
+
+  async function start() {
+    if (phase === 'loading' || phase === 'playing') return;
+    if (phase === 'finished' || phase === 'stopped') reset(mode);
+    const token = generation;
+    if (mode !== 'demo') {
+      controls('loading');
+      indicate('Pregătire', 'Procesare pe dispozitiv');
+      if (mode === 'camera') {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          fail('Camera necesită acces prin HTTPS sau localhost și un browser cu permisiune pentru cameră.');
+          return;
+        }
+        notice('Se solicită acces la cameră…');
+        const id = device.value;
+        const choice = ['user','environment'].includes(id)
+          ? {facingMode: {ideal: id}} : {deviceId: {exact: id}};
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: false, video: {...choice, width: {ideal: 1280}, height: {ideal: 720}},
+          });
+          if (token !== generation) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+          }
+          video.srcObject = stream;
+          stream.getVideoTracks()[0].onended = () => {
+            if (token === generation) fail('Camera s-a deconectat. Verifică dispozitivul și repornește camera.');
+          };
+          listCameras(token);
+        } catch (error) {
+          if (token === generation) fail(error.name === 'NotAllowedError'
+            ? 'Acces refuzat. Permite accesul la cameră în setările browserului și reîncearcă.'
+            : 'Camera nu este disponibilă. Alege alt dispozitiv sau verifică dacă este folosită.');
+          return;
+        }
+      }
+      if (!model) {
+        notice('Se încarcă modelul local…');
+        try {
+          const loaded = await makeCameraModel();
+          if (token !== generation) { loaded.close(); return; }
+          model = loaded;
+        } catch {
+          if (token === generation) fail('Modelul local nu poate fi încărcat. Verifică instalarea sau folosește simularea.');
+          return;
+        }
+      }
+      try {
+        await video.play();
+      } catch {
+        if (token === generation) fail('Redare indisponibilă. Verifică sursa și formatul video.');
+        return;
+      }
+      if (token !== generation) return;
+    }
+    notice();
+    controls('playing');
+    session.start();
+    tick();
+  }
+
+  play.onclick = () => phase === 'playing' ? pause() : start();
+  byId('restart').onclick = () => { reset(mode); start(); };
+  buttons.demo.onclick = () => { if (mode !== 'demo') reset('demo'); };
+  buttons.camera.onclick = () => { if (mode !== 'camera') reset('camera'); };
+  buttons.video.onclick = () => byId('file').click();
+  byId('file').onchange = event => {
+    const file = event.target.files[0];
+    if (file) reset('video', file);
+    event.target.value = '';
+  };
+  stop.onclick = () => halt('Camera este oprită. Poți verifica semnalele rămase.');
+  device.onchange = () => {
+    if (mode === 'camera' && phase === 'playing') { reset('camera'); start(); }
+  };
+  byId('flip').onclick = () => {
+    const facing = video.srcObject?.getVideoTracks()[0]?.getSettings?.().facingMode || device.value;
+    device.value = facing === 'environment' ? 'user' : 'environment';
+    device.onchange();
+  };
+  video.onloadedmetadata = () => {
+    if (mode === 'video') updateTime(video.currentTime * 1000);
+  };
+  video.onended = () => {
+    if (mode === 'video' && phase === 'playing') finish(Math.round(video.currentTime * 1000));
+  };
+  video.onerror = () => {
+    if (mode === 'video' && video.error) fail('Fișierul nu poate fi redat. Alege alt video local.');
+  };
+  function suspend() {
+    if (!['playing','loading'].includes(phase)) return;
+    if (mode === 'camera') halt('Camera a fost oprită când ai părăsit pagina.');
+    else if (phase === 'playing') pause();
+    else fail('Încărcare întreruptă. Apasă „Pornește” pentru a relua.');
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); });
+  window.addEventListener('pagehide', suspend);
+  reset('demo');
+}
+
+if (typeof document !== 'undefined') monitor();
