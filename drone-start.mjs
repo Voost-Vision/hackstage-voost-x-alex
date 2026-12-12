@@ -4,31 +4,48 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import { isIPv4 } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
 const loopback = '127.0.0.1'
+const apiAddress = '127.0.0.1:19997'
+const rtspPort = 18554
+const rtspAddress = `${loopback}:${rtspPort}`
+const normalized = 'normalized'
 const page = 'http://127.0.0.1:8797/?drone=1'
 const root = import.meta.dirname
 const mediaHash = 'ea4990b3082ac4fef9c1aca21f4da1933de9ef1816412c71f9c79812ebed2c7e'
 const windows = {
-  execFile: promisify(execFile), spawn, env: process.env, fs, home: homedir(), tmp: tmpdir(), log: console.log,
+  execFile: promisify(execFile), spawn, fetch, delay, env: process.env, fs, home: homedir(), tmp: tmpdir(), log: console.log,
   events: process, platform: process.platform, get stdin() { return process.stdin },
   sha256: file => createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
+  async phoneUrl(ip, signal) {
+    const { phoneUrl } = await import('./drone-phone.mjs')
+    signal.throwIfAborted()
+    return phoneUrl(ip, signal)
+  },
 }
 
 class LaunchError extends Error {}
 
-function mediaConfig(ip, path) {
+function mediaConfig(ip, path, compat) {
+  const permissions = [{ action: 'read', path }, { action: 'api' }]
+  const publisher = { source: 'publisher', overridePublisher: false, record: false }
+  const paths = { [path]: publisher }
+  if (compat) {
+    paths[normalized] = publisher
+    permissions.push({ action: 'publish', path: normalized }, { action: 'read', path: normalized })
+  }
   // JSON este un subset YAML. Nu încărcăm configurația publică cu all_others.
   return JSON.stringify({
     logLevel: 'error', logDestinations: ['stdout'], dumpPackets: false,
-    rtsp: false, srt: false, hls: false, moq: false,
+    rtsp: compat, srt: false, hls: false, moq: false,
+    ...(compat ? { rtspAddress, rtspTransports: ['tcp'], rtspEncryption: 'no' } : {}),
     playback: false, metrics: false, pprof: false,
     rtmp: true, rtmpAddress: `${ip}:19350`, rtmpEncryption: 'no',
-    api: true, apiAddress: '127.0.0.1:19997',
+    api: true, apiAddress,
     webrtc: true, webrtcAddress: '127.0.0.1:18889',
     webrtcAllowOrigins: [new URL(page).origin],
     webrtcLocalUDPAddress: '127.0.0.1:18189', webrtcLocalTCPAddress: '',
@@ -37,9 +54,9 @@ function mediaConfig(ip, path) {
     authInternalUsers: [
       { user: 'any', ips: [ip === loopback ? loopback : '100.64.0.0/10'],
         permissions: [{ action: 'publish', path }] },
-      { user: 'any', ips: [loopback], permissions: [{ action: 'read', path }, { action: 'api' }] },
+      { user: 'any', ips: [loopback], permissions },
     ],
-    paths: { [path]: { source: 'publisher', overridePublisher: false, record: false } },
+    paths,
   }, null, 2)
 }
 
@@ -47,6 +64,57 @@ function mediaConfig(ip, path) {
 function childEnv(env) {
   const keys = ['SystemRoot', 'WINDIR', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA']
   return Object.fromEntries(keys.filter(key => env[key] !== undefined).map(key => [key, env[key]]))
+}
+
+function available(io, file) {
+  try {
+    io.fs.accessSync(file, fs.constants.R_OK)
+    const info = io.fs.statSync(file)
+    return info.isFile() && info.size > 0
+  } catch {
+    return false
+  }
+}
+
+function findFFmpeg(io) {
+  // Rezolvăm executabilul o singură dată. Nu moștenim PATH în procesul de conversie.
+  for (const entry of (io.env.PATH ?? io.env.Path ?? '').split(';')) {
+    const dir = entry.trim().replace(/^"(.*)"$/, '$1')
+    if (!/^[a-z]:[\\/]/i.test(dir)) continue
+    const file = win32.join(dir, 'ffmpeg.exe')
+    if (available(io, file)) return file
+  }
+  throw new LaunchError('Pentru --compat este necesar ffmpeg.exe cu libx264 în PATH.')
+}
+
+async function publisherId(io, signal, path) {
+  try {
+    const response = await io.fetch(`http://${apiAddress}/v3/paths/list`, {
+      redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return null
+    }
+    const { items } = await response.json()
+    const item = items.find(item => item.name === path)
+    if ((item?.online ?? item?.ready) !== true || item.source?.type !== 'rtmpConn') return null
+    return item.source.id || path
+  } catch {
+    // Fără confirmare oprim conversia. Nu afișăm răspunsul sau cheia sursei.
+    return null
+  }
+}
+
+function ffmpegArgs(path) {
+  const rtsp = `rtsp://${rtspAddress}/`
+  return [
+    '-nostdin', '-hide_banner', '-loglevel', 'error', '-rtsp_transport', 'tcp', '-i', rtsp + path,
+    '-map', '0:v:0', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
+    '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-bf', '0', '-g', '30', '-x264-params', 'scenecut=0',
+    '-crf', '18', '-threads', '4',
+    '-f', 'rtsp', '-rtsp_transport', 'tcp', rtsp + normalized,
+  ]
 }
 
 function preflight(io) {
@@ -58,26 +126,17 @@ function preflight(io) {
     throw new LaunchError('Lipsește mediamtx.exe 1.22.1 din Documents/VoostX-Drone sau nu poate fi citit.')
   }
   if (digest !== mediaHash) throw new LaunchError('MediaMTX 1.22.1 are altă amprentă SHA-256.')
-  function available(name) {
-    try {
-      const file = join(root, name)
-      io.fs.accessSync(file, fs.constants.R_OK)
-      const info = io.fs.statSync(file)
-      return info.isFile() && info.size > 0
-    } catch {
-      return false
-    }
-  }
-  if (!available('pose.task') || !available('gesture_recognizer.task')) {
+  const model = name => available(io, join(root, name))
+  if (!model('pose.task') || !model('gesture_recognizer.task')) {
     throw new LaunchError('Verifică modelele Lite și Mâini live cu npm run setup.')
   }
-  io.log(available('pose-heavy.task') ? 'Lite, Mâini live și Heavy disponibile.' : 'Lite și Mâini live disponibile.')
+  io.log(model('pose-heavy.task') ? 'Lite, Mâini live și Heavy disponibile.' : 'Lite și Mâini live disponibile.')
   return media
 }
 
 // Verificăm proprietarul local, fără conexiuni de probă la servere străine.
 // netstat -ano arată destinația 0.0.0.0:0 sau [::]:0 pentru TCP în ascultare.
-async function checkPorts(io, signal, ip, mediaPid, appPid) {
+async function checkPorts(io, signal, ip, compat, mediaPid, appPid) {
   const expected = new Map([
     ['TCP:19350', [ip, mediaPid]],
     ['TCP:18889', [loopback, mediaPid]],
@@ -85,6 +144,7 @@ async function checkPorts(io, signal, ip, mediaPid, appPid) {
     ['TCP:19997', [loopback, mediaPid]],
     ['TCP:8797', [loopback, appPid]],
   ])
+  if (compat) expected.set(`TCP:${rtspPort}`, [loopback, mediaPid])
   let stdout
   try {
     const cmd = join(io.env.SystemRoot, 'System32', 'netstat.exe')
@@ -113,7 +173,7 @@ async function checkPorts(io, signal, ip, mediaPid, appPid) {
       throw new LaunchError('Un proces a deschis un port neașteptat.')
     }
   }
-  return ready.size === (appPid ? 5 : 4)
+  return ready.size === expected.size - (appPid ? 0 : 1)
 }
 
 async function tailscale(io, signal) {
@@ -130,11 +190,31 @@ async function tailscale(io, signal) {
   throw new LaunchError('Lipsește o adresă IPv4 Tailscale validă. Verifică Tailscale.')
 }
 
-async function waitReady(io, signal, ip, mediaPid, appPid) {
+async function lookupPhoneUrl(io, ip, signal) {
+  signal.throwIfAborted()
+  const deadline = new AbortController()
+  const probe = AbortSignal.any([signal, deadline.signal])
+  const timer = setTimeout(() => deadline.abort(), 1500)
+  // Nu așteptăm ca modulul să confirme anularea.
+  const cancelled = Promise.withResolvers()
+  probe.addEventListener('abort', cancelled.resolve, { once: true })
+  try {
+    const url = await Promise.race([cancelled.promise, io.phoneUrl(ip, probe)])
+    return probe.aborted ? '' : url
+  } catch {
+    // Pagina este opțională. Păstrăm QR-ul RTMP fără să afișăm diagnosticul.
+    return ''
+  } finally {
+    clearTimeout(timer)
+    probe.removeEventListener('abort', cancelled.resolve)
+  }
+}
+
+async function waitReady(io, signal, ip, compat, mediaPid, appPid) {
   const deadline = performance.now() + 12000
   while (performance.now() < deadline) {
     signal.throwIfAborted()
-    if (await checkPorts(io, signal, ip, mediaPid, appPid)) return
+    if (await checkPorts(io, signal, ip, compat, mediaPid, appPid)) return
     await delay(120, undefined, { signal })
   }
   throw new LaunchError('Pornirea a expirat. Verifică porturile locale și versiunea serverului.')
@@ -156,45 +236,48 @@ function openPage(io) {
 }
 
 export async function receive(args, io = windows, quit = new AbortController().signal) {
-  if (args.some(arg => arg !== '--local' && arg !== '--no-browser')) {
-    throw new LaunchError('Utilizare: node drone-start.mjs [--local] [--no-browser]')
+  if (args.some(arg => !['--local', '--no-browser', '--compat'].includes(arg))) {
+    throw new LaunchError('Utilizare: node drone-start.mjs [--compat] [--local] [--no-browser]')
   }
+  const compat = args.includes('--compat')
   const failed = new AbortController()
   const signal = AbortSignal.any([quit, failed.signal])
   const events = io.events ?? process
-  const children = []
+  const children = new Set()
   let dir, file
 
-  function start(label, cmd, argv, cwd, env) {
+  function start(label, cmd, argv, cwd, env, required = true) {
     signal.throwIfAborted()
-    const child = io.spawn(cmd, argv, { cwd, env, windowsHide: true, stdio: 'ignore' })
+    const child = io.spawn(cmd, argv, { cwd, env, windowsHide: true, stdio: 'ignore', shell: false })
     const fail = () => failed.abort(new LaunchError(`${label} s-a oprit. Verifică instalarea și porturile.`))
     child.on('error', fail)
     if (!child.pid) throw new LaunchError(`${label} nu a pornit.`)
-    const exited = new Promise(resolve => child.once('exit', () => {
+    const entry = { child }
+    entry.exited = new Promise(resolve => child.once('exit', () => {
+      children.delete(entry)
       resolve()
-      fail()
+      if (required) fail()
     }))
-    children.push({ child, exited })
-    return child.pid
+    children.add(entry)
+    return entry
   }
 
-  function terminate(force = false) {
-    for (const { child } of children) {
+  function terminate(entries, force) {
+    for (const { child } of entries) {
       if (child.exitCode !== null || child.signalCode !== null) continue
       try {
         child.kill(force ? 'SIGKILL' : 'SIGTERM')
       } catch {
-        // Încercăm și celălalt proces. Confirmarea este evenimentul exit.
+        // Continuăm cu celelalte procese. Confirmarea este evenimentul exit.
       }
     }
   }
 
-  async function closeChildren() {
-    if (!children.length) return
-    const exited = Promise.all(children.map(entry => entry.exited)).then(() => true)
+  async function closeChildren(entries = [...children]) {
+    if (!entries.length) return
+    const exited = Promise.all(entries.map(entry => entry.exited)).then(() => true)
     for (const force of [false, true]) {
-      terminate(force)
+      terminate(entries, force)
       if (await Promise.race([exited, delay(1500, false, { ref: false })])) return
     }
     throw new LaunchError('Nu s-a confirmat oprirea proceselor Voost X.')
@@ -221,7 +304,7 @@ export async function receive(args, io = windows, quit = new AbortController().s
   }
 
   function onExit() {
-    terminate()
+    terminate(children, true)
     try { removeConfig() } catch { /* Închiderea forțată poate opri curățarea. */ }
   }
 
@@ -230,22 +313,47 @@ export async function receive(args, io = windows, quit = new AbortController().s
     signal.throwIfAborted()
     const ip = args.includes('--local') ? loopback : await tailscale(io, signal)
     const media = preflight(io)
-    await checkPorts(io, signal, ip)
+    const ffmpeg = compat ? findFFmpeg(io) : null
+    const phone = ip === loopback ? '' : await lookupPhoneUrl(io, ip, signal)
+    signal.throwIfAborted()
+    await checkPorts(io, signal, ip, compat)
     signal.throwIfAborted()
     const path = 'live/' + randomBytes(16).toString('hex')
     dir = io.fs.mkdtempSync(join(io.tmp, 'voost-x-'))
     file = join(dir, 'mediamtx.yml')
-    io.fs.writeFileSync(file, mediaConfig(ip, path), { flag: 'wx', mode: 0o600 })
+    io.fs.writeFileSync(file, mediaConfig(ip, path, compat), { flag: 'wx', mode: 0o600 })
     const env = childEnv(io.env)
-    const mediaPid = start('MediaMTX', media, [file], dir, env)
-    await waitReady(io, signal, ip, mediaPid)
+    const mediaPid = start('MediaMTX', media, [file], dir, env).child.pid
+    await waitReady(io, signal, ip, compat, mediaPid)
     const appEnv = { ...env, PORT: '8797', VOOST_X_DRONE: '1', VOOST_X_DRONE_IP: ip, VOOST_X_DRONE_PATH: path }
+    if (compat) appEnv.VOOST_X_DRONE_COMPAT = '1'
+    if (phone) appEnv.VOOST_X_DRONE_PHONE_URL = phone
+    // QR folosește execFile('python'). Limităm căutarea la instalarea locală Python 3.13.
+    const python = win32.join(io.home, 'AppData', 'Local', 'Programs', 'Python', 'Python313')
+    if (!python.includes(';') && available(io, win32.join(python, 'python.exe'))) appEnv.PATH = python
     if (io.env.VOOST_X_TESTS_DIR !== undefined) appEnv.VOOST_X_TESTS_DIR = io.env.VOOST_X_TESTS_DIR
-    const appPid = start('Voost X', process.execPath, ['server.js'], root, appEnv)
-    await waitReady(io, signal, ip, mediaPid, appPid)
+    const appPid = start('Voost X', process.execPath, ['server.js'], root, appEnv).child.pid
+    await waitReady(io, signal, ip, compat, mediaPid, appPid)
     signal.throwIfAborted()
     io.log(`Voost X · ${page} · Enter sau Ctrl+C pentru oprire.`)
     if (!args.includes('--no-browser') && !signal.aborted) openPage(io)
+    if (compat) {
+      // Urmărirea este serială. O reconectare poate schimba ID-ul fără o pauză vizibilă în API.
+      let converter, current
+      while (!signal.aborted) {
+        const source = await publisherId(io, signal, path)
+        signal.throwIfAborted()
+        if (source !== current && children.has(converter)) await closeChildren([converter])
+        if (source && !children.has(converter)) {
+          if (!await checkPorts(io, signal, ip, compat, mediaPid, appPid)) {
+            throw new LaunchError('Porturile Voost X nu mai sunt disponibile pentru conversie.')
+          }
+          converter = start('FFmpeg', ffmpeg, ffmpegArgs(path), dir, env, false)
+          current = source
+        }
+        await io.delay(1000, undefined, { signal })
+      }
+    }
     if (!signal.aborted) await once(signal, 'abort')
     signal.throwIfAborted()
   } catch (error) {

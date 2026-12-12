@@ -20,6 +20,7 @@ test('refuză un IP în afara Tailscale, rezultate multiple sau un argument de a
 })
 
 const sha = 'ea4990b3082ac4fef9c1aca21f4da1933de9ef1816412c71f9c79812ebed2c7e'
+const phonePage = 'https://laptop.exemplu.ts.net/drone-copy.html'
 
 function simulation(ip = '100.70.12.45') {
   const logs = []
@@ -34,6 +35,7 @@ function simulation(ip = '100.70.12.45') {
     env: { SystemRoot: 'C:/Windows', USERPROFILE: 'C:/Simulat', MTX_RTSP: 'yes',
       RTSP_RTMPADDRESS: ':1935', NODE_OPTIONS: '--inspect', VOOST_X_DRONE_PATH: 'greșit' },
     log: line => logs.push(line),
+    phoneUrl: async () => '',
     sha256: () => sha,
     fs: {
       accessSync() {},
@@ -152,8 +154,86 @@ test('o sesiune Tailscale permite un singur publisher, cu citire, ICE și API lo
   assert.deepEqual(removed, [file, dir])
 })
 
+test('căutarea folosește doar IP-ul și semnalul, iar URL-ul ajunge la pornire doar la serverul 8797', async () => {
+  const { io, children, logs, files } = simulation()
+  const calls = []
+  io.phoneUrl = async (...args) => { calls.push(args); return phonePage }
+  const spawn = io.spawn
+  const envs = []
+  io.spawn = (cmd, argv, options) => {
+    envs.push({ ...options.env })
+    const child = spawn(cmd, argv, options)
+    if (children.length === 3) io.events.emit('SIGINT')
+    return child
+  }
+  await runCli([], io)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].length, 2)
+  assert.equal(calls[0][0], '100.70.12.45')
+  assert.ok(calls[0][1] instanceof AbortSignal)
+  assert.equal(envs[1].PORT, '8797')
+  assert.deepEqual(envs.map(env => env.VOOST_X_DRONE_PHONE_URL), [undefined, phonePage, undefined])
+  assert.ok(!logs.join('').includes(phonePage))
+  assert.ok(![...files.values()].join('').includes(phonePage))
+})
+
+test('fără pagina de telefon sau la eroare păstrează QR-ul RTMP și nu afișează diagnosticul', async () => {
+  for (const phoneUrl of [async () => '', async () => { throw Error('diagnostic privat') }]) {
+    const { io, children, logs, stop } = simulation()
+    io.env.VOOST_X_DRONE_PHONE_URL = 'https://vechi.exemplu.ts.net/'
+    io.phoneUrl = phoneUrl
+    io.log = line => {
+      logs.push(line)
+      if (line.includes('?drone=1')) stop.abort()
+    }
+    await receive(['--no-browser'], io, stop.signal)
+    const env = children[1].options.env
+    assert.equal(env.VOOST_X_DRONE_PHONE_URL, undefined)
+    assert.match(env.VOOST_X_DRONE_PATH, /^live\/[0-9a-f]{32}$/)
+    assert.doesNotMatch(logs.join(''), /privat|live\/|ts\.net/)
+  }
+})
+
+test('la expirarea verificării telefonului, --compat pornește cu QR RTMP chiar fără răspuns', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { io, children, stop } = compatible()
+  const lookup = Promise.withResolvers()
+  io.phoneUrl = (ip, signal) => {
+    lookup.resolve(signal)
+    return new Promise(() => {})
+  }
+  io.log = line => { if (line.includes('?drone=1')) stop.abort() }
+  const running = receive(['--compat', '--no-browser'], io, stop.signal)
+  const signal = await lookup.promise
+  assert.equal(signal.aborted, false)
+  t.mock.timers.tick(1500)
+  assert.equal(signal.aborted, true)
+  await running
+  const env = children[1].options.env
+  assert.equal(env.VOOST_X_DRONE_COMPAT, '1')
+  assert.equal(env.VOOST_X_DRONE_PHONE_URL, undefined)
+  assert.match(env.VOOST_X_DRONE_PATH, /^live\/[0-9a-f]{32}$/)
+})
+
+test('Ctrl+C anulează verificarea telefonului chiar fără răspuns și oprește lansarea', async () => {
+  const { io, children, files } = simulation()
+  let probe
+  io.phoneUrl = (ip, signal) => {
+    probe = signal
+    io.events.emit('SIGINT')
+    return new Promise(() => {})
+  }
+  await runCli([], io)
+  assert.equal(probe.aborted, true)
+  assert.equal(children.length, 0)
+  assert.equal(files.size, 0)
+  assert.equal(io.events.listenerCount('SIGINT'), 0)
+})
+
 test('modul local deschide doar pagina pregătită și se oprește la linie goală', async () => {
   const { io, children, files, removed, logs } = simulation('127.0.0.1')
+  let lookups = 0
+  io.phoneUrl = async () => { lookups++; return phonePage }
   io.env.VOOST_X_TESTS_DIR = 'C:/Simulat/Izolat'
   io.fs.statSync = file => ({ isFile: () => true, size: basename(file) === 'pose-heavy.task' ? 0 : 20 })
   const execute = io.execFile
@@ -171,10 +251,12 @@ test('modul local deschide doar pagina pregătită și se oprește la linie goal
   }
   await runCli(['--local'], io)
   assert.ok(!commands.includes('tailscale'))
+  assert.equal(lookups, 0)
   assert.equal(children.length, 3)
   const [media, app, browser] = children
   assert.equal(app.options.env.VOOST_X_TESTS_DIR, io.env.VOOST_X_TESTS_DIR)
   assert.equal(app.options.env.VOOST_X_DRONE_IP, '127.0.0.1')
+  assert.equal(app.options.env.VOOST_X_DRONE_PHONE_URL, undefined)
   assert.equal(browser.argv.at(-1), 'http://127.0.0.1:8797/?drone=1')
   assert.ok(!browser.options.env.VOOST_X_DRONE_PATH)
   assert.doesNotMatch(logs.join(''), /Heavy/)
@@ -295,4 +377,279 @@ test('o eroare asincronă de lansare MediaMTX nu lasă configurația pe disc', a
   await assert.rejects(runCli([], io), /MediaMTX nu a pornit/)
   assert.deepEqual(children.map(child => child.kills), [0])
   assert.deepEqual(removed, [join(dir, 'mediamtx.yml'), dir])
+})
+
+test('doar serverul primește calea Python pentru QR, fără aliasul WindowsApps sau restul PATH', async () => {
+  const { io, children } = simulation()
+  const python = String.raw`C:\Simulat\AppData\Local\Programs\Python\Python313`
+  io.env.Path = `.;C:\\Greșit;C:\\Simulat\\AppData\\Local\\Microsoft\\WindowsApps;${python};C:\\ffmpeg\\bin`
+  io.env.PYTHONPATH = 'privat'
+  io.env.VOOST_X_DRONE_COMPAT = '1'
+  io.log = line => { if (line.includes('?drone=1')) setImmediate(() => io.events.emit('SIGINT')) }
+  await runCli([], io)
+  const [media, app, browser] = children
+  assert.equal(app.options.env.PATH, python)
+  for (const child of [media, browser]) assert.equal(child.options.env.PATH, undefined)
+  for (const child of children) {
+    assert.equal(child.options.env.Path, undefined)
+    assert.equal(child.options.env.PYTHONPATH, undefined)
+    assert.equal(child.options.env.VOOST_X_DRONE_COMPAT, undefined)
+  }
+})
+
+function compatible(ip) {
+  const sim = simulation(ip)
+  const { io, children } = sim
+  io.env.PATH = String.raw`.;..\bin;\\server\partaj;C:\Program Files\ffmpeg\bin`
+  const execute = io.execFile
+  io.execFile = async cmd => {
+    const result = await execute(cmd)
+    if (children.length) result.stdout += listener(18554, children[0].pid)
+    return result
+  }
+  return sim
+}
+
+test('--compat adaugă doar RTSP TCP pe loopback și drepturi locale pentru normalized', async () => {
+  for (const local of [false, true]) {
+    const ip = local ? '127.0.0.1' : '100.70.12.45'
+    const { io, children, files, stop } = compatible(ip)
+    io.log = line => { if (line.includes('?drone=1')) stop.abort() }
+    await receive(['--compat', '--no-browser', ...(local ? ['--local'] : [])], io, stop.signal)
+    const [media, app] = children
+    assert.equal(children.length, 2)
+    assert.equal(media.options.env.VOOST_X_DRONE_COMPAT, undefined)
+    assert.equal(app.options.env.VOOST_X_DRONE_COMPAT, '1')
+    assert.match(app.options.env.PATH, /Python313$/)
+    const path = app.options.env.VOOST_X_DRONE_PATH
+    assert.match(path, /^live\/[0-9a-f]{32}$/)
+    const config = JSON.parse(files.get(media.argv[0]))
+    assert.equal(config.rtmpAddress, `${ip}:19350`)
+    assert.equal(config.rtsp, true)
+    assert.equal(config.rtspAddress, '127.0.0.1:18554')
+    assert.deepEqual(config.rtspTransports, ['tcp'])
+    assert.equal(config.webrtcLocalUDPAddress, '127.0.0.1:18189')
+    const stream = { source: 'publisher', overridePublisher: false, record: false }
+    assert.deepEqual(config.paths, { [path]: stream, normalized: stream })
+    assert.deepEqual(config.authInternalUsers, [
+      { user: 'any', ips: [local ? ip : '100.64.0.0/10'], permissions: [{ action: 'publish', path }] },
+      { user: 'any', ips: ['127.0.0.1'], permissions: [
+        { action: 'read', path }, { action: 'api' },
+        { action: 'publish', path: 'normalized' }, { action: 'read', path: 'normalized' },
+      ] },
+    ])
+  }
+})
+
+test('--compat verifică proprietarul RTSP înainte și după lansare și refuză orice UDP suplimentar', async () => {
+  for (const [phase, conflict] of [
+    [0, listener(18554, 444)], [1, listener(18554, 450)], [1, listener(18554, 50, '0.0.0.0')],
+    [2, listener(18554, 51)], [2, '  UDP 127.0.0.1:8000 *:* 50\r\n'],
+  ]) {
+    const { io, children, removed } = compatible()
+    const execute = io.execFile
+    io.execFile = async cmd => {
+      const result = await execute(cmd)
+      if (cmd !== 'tailscale' && children.length === phase) result.stdout += conflict
+      return result
+    }
+    await assert.rejects(runCli(['--compat'], io), /port/i)
+    assert.equal(children.length, phase)
+    assert.ok(children.every(child => child.kills === 1))
+    assert.equal(removed.length, phase ? 2 : 0)
+  }
+})
+
+test('refuză adresele din CLI și oprește --compat înainte de lansare dacă lipsește ffmpeg.exe din PATH', async () => {
+  const { io, children, files } = compatible()
+  await assert.rejects(runCli(['--compat', 'rtsp://altul'], io), /Utilizare/)
+  io.fs.accessSync = file => {
+    if (file.endsWith('ffmpeg.exe')) throw Error('diagnostic privat')
+  }
+  await assert.rejects(runCli(['--compat'], io), /ffmpeg\.exe.*PATH/i)
+  assert.equal(children.length, 0)
+  assert.equal(files.size, 0)
+})
+
+function sourceList(children, id) {
+  const name = children[1].options.env.VOOST_X_DRONE_PATH
+  const items = [
+    { name: 'normalized', ready: true, source: { type: 'rtspSession' } },
+    { name: 'live/altul', ready: true, source: { type: 'rtmpConn' } },
+    { name, ready: Boolean(id), source: id ? { type: 'rtmpConn', id } : null },
+  ]
+  return { ok: true, json: async () => ({ items }) }
+}
+
+test('--compat convertește doar sursa activă, o singură dată pe conectare și oprește FFmpeg la Ctrl+C', async () => {
+  const { io, children, logs, removed, dir } = compatible()
+  io.phoneUrl = async () => phonePage
+  const requests = []
+  const states = [null, 'A', 'A', null, 'B']
+  const active = []
+  io.fetch = async (url, options) => {
+    requests.push({ url, options })
+    return sourceList(children, states.shift())
+  }
+  io.delay = async () => {
+    active.push(children.slice(2).filter(child => !child.kills).map(child => child.pid))
+    if (!states.length) io.events.emit('SIGINT')
+  }
+  await runCli(['--compat', '--no-browser'], io)
+  assert.deepEqual(active, [[], [52], [52], [], [53]])
+  assert.deepEqual(children.map(child => child.options.env.VOOST_X_DRONE_PHONE_URL),
+    [undefined, phonePage, undefined, undefined])
+  assert.equal(requests.length, 5)
+  for (const { url, options } of requests) {
+    assert.equal(url, 'http://127.0.0.1:19997/v3/paths/list')
+    assert.equal(options.redirect, 'error')
+    assert.ok(options.signal.aborted)
+  }
+  const path = children[1].options.env.VOOST_X_DRONE_PATH
+  for (const { cmd, argv, options } of children.slice(2)) {
+    assert.equal(cmd, String.raw`C:\Program Files\ffmpeg\bin\ffmpeg.exe`)
+    assert.equal(options.stdio, 'ignore')
+    assert.equal(options.windowsHide, true)
+    assert.equal(options.shell, false)
+    assert.equal(options.cwd, dir)
+    assert.deepEqual(options.env, children[0].options.env)
+    assert.equal(options.env.PATH, undefined)
+    assert.equal(options.env.VOOST_X_DRONE_PATH, undefined)
+    assert.deepEqual(argv.filter(arg => arg.includes('://')), [
+      `rtsp://127.0.0.1:18554/${path}`, 'rtsp://127.0.0.1:18554/normalized',
+    ])
+    const input = argv.indexOf('-i')
+    assert.ok(input > 0)
+    assert.equal(argv[input + 1], `rtsp://127.0.0.1:18554/${path}`)
+    assert.equal(argv.at(-1), 'rtsp://127.0.0.1:18554/normalized')
+    for (const part of [argv.slice(0, input), argv.slice(input + 2)]) {
+      assert.equal(part[part.indexOf('-rtsp_transport') + 1], 'tcp')
+    }
+    assert.ok(argv.includes('-an') && argv.includes('-nostdin'))
+    for (const [option, value] of Object.entries({
+      '-map': '0:v:0', '-c:v': 'libx264', '-preset': 'veryfast', '-tune': 'zerolatency',
+      '-profile:v': 'baseline', '-pix_fmt': 'yuv420p', '-bf': '0', '-g': '30',
+      '-x264-params': 'scenecut=0', '-crf': '18', '-threads': '4', '-f': 'rtsp',
+    })) {
+      assert.ok(argv.indexOf(option) > input)
+      assert.equal(argv[argv.indexOf(option) + 1], value)
+    }
+  }
+  assert.deepEqual(children.map(child => child.kills), [1, 1, 1, 1])
+  assert.deepEqual(removed, [join(dir, 'mediamtx.yml'), dir])
+  assert.ok(!logs.join('').includes(path.slice(5)))
+})
+
+test('schimbarea publicatorului așteaptă ieșirea FFmpeg, iar o cădere a API-ului oprește conversia', async () => {
+  const { io, children, logs } = compatible('127.0.0.1')
+  let step = 0
+  const snapshots = []
+  io.fetch = async () => {
+    step++
+    if (step === 3) throw Error('diagnostic privat')
+    if (step === 4) return { ok: false }
+    const data = await sourceList(children, step === 1 ? 'A' : 'B').json()
+    const item = data.items.at(-1)
+    item.online = true
+    delete item.ready
+    if (step === 5) item.source.type = 'rtspSession'
+    return { ok: true, json: async () => data }
+  }
+  let overlapping = false
+  const spawn = io.spawn
+  io.spawn = (...args) => {
+    if (children.slice(2).some(child => child.exitCode === null)) overlapping = true
+    const child = spawn(...args)
+    if (child.pid === 52) child.kill = () => { child.kills++; setImmediate(() => child.exit(0)) }
+    return child
+  }
+  io.delay = async () => {
+    snapshots.push(children.slice(2).filter(child => child.exitCode === null).map(child => child.pid))
+    if (step >= 6) io.stdin.write('\r\n')
+  }
+  await runCli(['--local', '--no-browser', '--compat'], io)
+  assert.deepEqual(snapshots, [[52], [53], [], [], [], [54]])
+  assert.equal(overlapping, false)
+  assert.ok(children.every(child => child.kills === 1))
+  assert.doesNotMatch(logs.join(''), /privat|live\//)
+})
+
+test('Ctrl+C în timpul citirii stării ignoră răspunsul întârziat și nu lansează alt proces', async () => {
+  const { io, children, removed } = compatible()
+  let polls = 0
+  io.fetch = async () => {
+    if (++polls === 2) io.events.emit('SIGINT')
+    return sourceList(children, String(polls))
+  }
+  io.delay = async () => {}
+  await runCli(['--compat', '--no-browser'], io)
+  assert.equal(polls, 2)
+  assert.deepEqual(children.map(child => child.kills), [1, 1, 1])
+  assert.equal(removed.length, 2)
+  assert.equal(io.events.listenerCount('SIGINT'), 0)
+})
+
+test('FFmpeg se poate reconecta după o ieșire spontană, iar pierderea serverului oprește și conversia', async () => {
+  const { io, children, removed } = compatible()
+  io.fetch = async () => sourceList(children, 'A')
+  let tick = 0
+  io.delay = async () => {
+    if (++tick === 1) children[2].exit(1)
+    else children[1].exit(1)
+  }
+  await assert.rejects(runCli(['--compat', '--no-browser'], io), /Voost X s-a oprit/)
+  assert.deepEqual(children.map(child => child.kills), [1, 0, 0, 1])
+  assert.equal(removed.length, 2)
+})
+
+test('o eroare de pornire FFmpeg nu divulgă URL-ul sau cheia și închide toți copiii', async () => {
+  const { io, children, removed, logs } = compatible()
+  io.fetch = async () => sourceList(children, 'A')
+  const spawn = io.spawn
+  io.spawn = (...args) => {
+    const child = spawn(...args)
+    if (child.pid === 52) {
+      child.pid = undefined
+      queueMicrotask(() => child.emit('error', Error(child.argv.join(' '))))
+    }
+    return child
+  }
+  await assert.rejects(runCli(['--compat', '--no-browser'], io), error => {
+    const text = logs.join('') + error.message
+    assert.doesNotMatch(text, /rtsp:|live\//)
+    assert.ok(!text.includes(children[1].options.env.VOOST_X_DRONE_PATH.slice(5)))
+    return /FFmpeg/.test(error.message)
+  })
+  assert.deepEqual(children.map(child => child.kills), [1, 1, 0])
+  assert.equal(removed.length, 2)
+})
+
+test('refuză să transmită cheia către un port RTSP preluat înainte de pornirea FFmpeg', async () => {
+  const { io, children, removed } = compatible()
+  const execute = io.execFile
+  io.fetch = async () => {
+    io.execFile = async cmd => {
+      const { stdout } = await execute(cmd)
+      return { stdout: stdout.replace(listener(18554, 50), listener(18554, 999)) }
+    }
+    return sourceList(children, 'A')
+  }
+  await assert.rejects(runCli(['--compat', '--no-browser'], io), /18554/)
+  assert.deepEqual(children.map(child => child.kills), [1, 1])
+  assert.equal(removed.length, 2)
+})
+
+test('la ieșirea procesului lansator oprește sincron inclusiv FFmpeg și șterge configurația o dată', async () => {
+  const { io, children, removed, dir } = compatible()
+  io.fetch = async () => sourceList(children, 'A')
+  let atExit
+  io.delay = async () => {
+    io.events.emit('exit')
+    atExit = children.map(child => child.kills)
+  }
+  await assert.rejects(runCli(['--compat', '--no-browser'], io), /MediaMTX s-a oprit/)
+  assert.deepEqual(atExit, [1, 1, 1])
+  assert.deepEqual(children.map(child => child.kills), atExit)
+  assert.deepEqual(removed, [join(dir, 'mediamtx.yml'), dir])
+  assert.equal(io.events.listenerCount('exit'), 0)
 })
