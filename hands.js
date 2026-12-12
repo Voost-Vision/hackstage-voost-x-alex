@@ -41,6 +41,23 @@ const ink = '#071819';
 
 // Both models return coordinates normalized to the same crop. Project only
 // at draw time, so analysis and monitor canvases need not share a resolution.
+export function upperArms(poses,{width,height}) {
+  if (poses.length!==1) return [];
+  const [p]=poses;
+  if (!credible(p[11]) || !credible(p[12])) return [];
+  const dist=(a,b)=>Math.hypot((a.x-b.x)*width,(a.y-b.y)*height);
+  const span=dist(p[11],p[12]);
+  if (span<46) return [];
+  const out=[];
+  for(const side of [0,1]) {
+    const shoulder=p[11+side], elbow=p[13+side];
+    if (!credible(elbow) || credible(p[15+side])) continue;
+    const reach=dist(shoulder,elbow);
+    if (reach>.1*span && reach<1.32*span && reach<dist(p[12-side],elbow)) out.push([shoulder,elbow]);
+  }
+  return out;
+}
+
 export function drawTracking(ctx, arms, hands) {
   const {width:w, height:h, clientWidth, clientHeight} = ctx.canvas;
   ctx.clearRect(0,0,w,h);
@@ -72,7 +89,10 @@ export function drawTracking(ctx, arms, hands) {
     ctx.lineWidth = unit;
     ctx.stroke();
   }
-  for (const chain of arms) skeleton(chain.map(project), [[0,1,2]], '#a1dbffcf', 3.4);
+  for (const chain of arms) {
+    const partial=chain.length===2;
+    skeleton(chain.map(project), partial?[[0,1]]:[[0,1,2]], partial?'#ffd58c':'#a1dbffcf',3.4);
+  }
   for (const hand of hands) skeleton(hand.points.map(project), fingers, '#62f5d6', 2.4);
 
   ctx.font = '600 '+14*unit+'px "Segoe UI", sans-serif';
@@ -130,6 +150,7 @@ export class HandOverlay {
     // A previous crop can still be in flight. Drop its reply, but keep the
     // worker busy until it arrives so that frames can never queue up.
     this.pending = null;
+    this.onSample = null;
     this.arms = [];
     this.hands = [];
     clearTimeout(this.expiry);
@@ -137,6 +158,7 @@ export class HandOverlay {
   }
 
   close() {
+    this.onSample = null;
     clearTimeout(this.timeout);
     this.worker?.terminate();
     this.worker = null;
@@ -164,12 +186,15 @@ export class HandOverlay {
         this.ready = this.loaded = true;
         if (data.ready) return this.paint();
         const time = this.pending;
+        const callback = this.onSample;
+        this.onSample = null;
         this.pending = null;
         if (time === null) return;
         const remaining = 180 - (performance.now() - time);
         clearTimeout(this.expiry);
         this.freshUntil = time + 180;
         this.hands = remaining > 0 ? handViews(data) : [];
+        if (callback && data.time === time && remaining > 0) callback(data);
         if (this.hands.length) {
           this.expiry = setTimeout(() => { this.hands = []; this.paint(); }, remaining);
         }
@@ -179,14 +204,15 @@ export class HandOverlay {
   }
 
   // Start concurrently with Pose. Only transfer a copy of the clean crop.
-  sample(raw) {
+  sample(raw, callback) {
     if (this.state !== 'live' || !this.ready) return;
     this.ready = false;
     this.pending = performance.now();
+    this.onSample = callback;
     try {
       const {width,height} = raw.canvas;
       const pixels = raw.getImageData(0,0,width,height).data;
-      this.worker.postMessage({pixels,width,time:this.pending}, [pixels.buffer]);
+      this.worker.postMessage({pixels,width,time:this.pending,review:!!callback}, [pixels.buffer]);
       this.timeout = setTimeout(() => this.unavailable(), 3000);
     } catch { this.unavailable(); }
   }
@@ -196,7 +222,7 @@ export class HandOverlay {
     const canvas = this.ctx.canvas;
     if (canvas.width !== monitor.width) canvas.width = monitor.width;
     if (canvas.height !== monitor.height) canvas.height = monitor.height;
-    this.arms = armChains(landmarks,monitor);
+    this.arms = [...armChains(landmarks,monitor), ...upperArms(landmarks,monitor)];
     this.paint();
   }
 

@@ -1,9 +1,11 @@
 # Termeni
 
 - **Semn X** — intersecția antebrațelor aceluiași participant rămâne deasupra capului sau la nivelul lui cel puțin 1,2 s. Poate acoperi fața.
-- **Asociere ambiguă** — lipsește legătura unui braț cu corpul sau există repere revendicate de mai multe siluete. Sistemul se abține.
+- **Asociere ambiguă** — lipsește legătura unui braț cu corpul sau există repere revendicate de mai multe siluete. Detectorul automat se abține când observă conflictul. Un indiciu poate rămâne pentru verificare manuală.
 - **Semnalare** — un moment propus operatorului pentru verificare.
 - **Mâini live** — marcaje temporare pe monitor pentru brațe și degete. „Pumn”, „Palmă deschisă” și „Mână” descriu imaginea și nu declanșează semnalări.
+- **Indiciu** — cadru care merită privit de operator pe baza palmelor sau a contururilor mânecilor. Rămâne separat de lista și exportul semnalărilor.
+- **Cadru individual** — încadrare pentru o singură persoană, cu lateralele decupate și zona analizată indicată în verde în miniatură.
 - **Marcaj manual** — momentul din înregistrare când apeși „Am făcut X”, chiar dacă detectorul nu semnalează nimic. Este o indicație pentru revizuirea filmării și se păstrează separat de semnalări.
 - **Zoom digital** — decupajul de 1–12× ales din sursă pentru analiză și afișare.
 - **Analiză X** — dimensiunea în pixeli a imaginii primite de modelul de postură. Poate diferi de dimensiunea sursei și de cea a monitorului.

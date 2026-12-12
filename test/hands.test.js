@@ -73,6 +73,28 @@ function fixture(t) {
   return {ctx,status,overlay,workers,raw,original};
 }
 
+test('secondary review accepts only the callback and pixels for its own fresh sample', t=>{
+  const {overlay,workers,raw}=fixture(t), worker=workers[0], calls=[];
+  let time=12;
+  t.mock.method(performance,'now',()=>time);
+  worker.send({ready:true});
+  const sample=()=>overlay.sample(raw,data=>calls.push(data.time));
+  sample();
+  worker.send({...result,time:11});
+  time=80;
+  sample();
+  worker.send({...result,time:80});
+  time=95;
+  sample();
+  overlay.clear();
+  worker.send({...result,time:95});
+  time=120;
+  sample();
+  time=305;
+  worker.send({...result,time:120});
+  assert.deepEqual(calls,[80]);
+});
+
 test('only one copy in flight, clear immediately on loss, ignore responses from before a zoom or source switch', t => {
   const {ctx,status,overlay,workers,raw,original} = fixture(t);
   const first = workers[0];

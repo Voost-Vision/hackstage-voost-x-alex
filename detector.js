@@ -3,6 +3,8 @@ import {weights,threshold} from './classifier.js';
 
 export const holdSeconds = 1.2;
 const maxGap = .45;
+// Subtracting two second timestamps can put an exact boundary a few ulps over it.
+const epsilon = 1e-9;
 const midpoint = (a,b) => [(a[0]+b[0])/2, (a[1]+b[1])/2];
 
 // Synthetic pixels only. Temple markers provide scale independently of the
@@ -152,16 +154,23 @@ function conflicts(a,b) {
   const scale = Math.min(scaleOf(a),scaleOf(b) || scaleOf(a));
   if (b.crown && distance(a.crown,b.crown)<.22*scale) return true;
   const other = b.claims ?? b.arms;
+  const origins = b.shoulderClaims ?? b.shoulders;
+  // Two estimates can each drift by the existing joint tolerance. Only
+  // enlarge the ambiguity region where the shoulder regions overlap.
+  const tolerance = .16, overlap = 2*tolerance;
+  const gap = (p,q) => p && q ? distance(p,q)/scale : Infinity;
+  const touching = a.shoulders?.some(s => origins?.some(t => gap(s,t)<overlap));
   return [0,1].some(i => [0,1].some(j => {
-    const elbow = other?.[j] && distance(a.arms[i],other[j])/scale;
-    const wrist = other?.[j+2] && distance(a.arms[i+2],other[j+2])/scale;
-    const origin=(b.shoulderClaims ?? b.shoulders)?.[j];
-    const shoulder = a.shoulders?.[i] && origin && distance(a.shoulders[i],origin)/scale;
-    const hand = a.hands?.[i].centre, second = b.hands?.[j].centre;
-    if (hand && second && distance(hand,second)<.11*scale) return true;
-    return (shoulder != null && shoulder < .08) || (elbow != null && elbow < .08) || (wrist != null && wrist < .08) ||
-      (elbow != null && elbow < .16 && ((wrist != null && wrist < .16) ||
-        (shoulder != null && shoulder < .16)));
+    const elbow = gap(a.arms[i],other?.[j]);
+    const wrist = gap(a.arms[i+2],other?.[j+2]);
+    const shoulder = gap(a.shoulders?.[i],origins?.[j]);
+    if (gap(a.hands?.[i]?.centre,b.hands?.[j]?.centre)<.11) return true;
+    if (Math.min(shoulder,elbow,wrist)<.08) return true;
+    // At an X the nearer hand can belong to the opposite shoulder. Check
+    // either wrist, but keep an elbow tied to its own upper arm.
+    return (touching && wrist < overlap) ||
+      (shoulder < overlap && elbow < overlap) ||
+      (elbow < tolerance && wrist < tolerance);
   }));
 }
 
@@ -173,14 +182,27 @@ function independentPoses(poses) {
     !poses.some((q,j) => i!==j && conflicts(p,q)));
 }
 
+// Predict only where to look for one previously moving, still visible
+// skeleton. All four joints must actually be observed in the new frame.
+// A pause, a competing person or a changed arm shape cancels prediction.
+function followsMotion(person, track, dt) {
+  const {f,points}=person, v=track.motion;
+  if (!v || !f.candidate || f.partial || Math.abs(Math.log(f.s/track.s))>.08) return false;
+  const dx=f.x-track.x, dy=f.y-track.y;
+  if (Math.hypot(dx-v.x*dt,dy-v.y*dt)>.14*f.s) return false;
+  return points.every(([x,y],i)=>Math.hypot(
+    x-track.points[i][0]-dx,y-track.points[i][1]-dy)<.10*f.s);
+}
+
 // Resolve both directions against the same previous frame. A nearby new
 // gesture cannot take the history of a closer, visibly released gesture.
-function associate(people,tracks) {
+function associate(people,tracks,previous,dt,solo) {
   const links = [];
   for (const person of people) for (const track of tracks) {
     const {x,y,s} = person.f;
     const d = Math.hypot(track.x-x,track.y-y)/s;
-    if (d<.22 && Math.abs(Math.log(track.s/s))<.32) links.push({person,track,d});
+    const moving = d>=.22 && d<.36 && solo && track.seen===previous && followsMotion(person,track,dt);
+    if ((d<.22 || moving) && Math.abs(Math.log(track.s/s))<.32) links.push({person,track,d});
   }
   links.sort((a,b) => a.d-b.d);
   return people.filter(person => {
@@ -196,32 +218,59 @@ function associate(people,tracks) {
 
 export class Detector {
   constructor() { this.tracks=[]; this.last=-Infinity; this.interval=0; }
+  // A new crop cannot inherit any hold time. Only carry the suppression
+  // of already displayed events at the same location in the source.
+  reframed(before,after,width,height,target={width,height}) {
+    const next=new Detector();
+    if (!before || !after || !width || !height) return next;
+    next.last=this.last;
+    next.interval=this.interval;
+    for (const t of this.tracks) {
+      if (!t.latched) continue;
+      const x=(before.x-after.x+t.x*before.w/width)*target.width/after.w;
+      const y=(before.y-after.y+t.y*before.h/height)*target.height/after.h;
+      // Even if it leaves the crop, retain this event until the normal
+      // occlusion timeout. Never transfer unseen time to a newly visible X.
+      next.tracks.push({x,y,s:t.s*before.w/after.w*target.width/width,seen:t.seen,count:0,rest:t.rest,latched:true});
+    }
+    return next;
+  }
   step(frame,time) { return this.observe(markerPoses(frame),time); }
   observe(poses,time) {
     const previous=this.last, dt=time-previous;
     if (dt<=0) this.tracks=[];
     // Pause on a skipped sample as well as an explicitly empty frame.
     // Allow slower cameras to settle into their own sampling interval.
-    const continuous = dt<=maxGap && dt<=Math.max(.15,this.interval*1.5);
-    this.interval = dt>0 && dt<=maxGap ? dt : 0;
+    const continuous = dt<=maxGap+epsilon && dt<=Math.max(.15,this.interval*1.5)+epsilon;
+    this.interval = dt>0 && dt<=maxGap+epsilon ? dt : 0;
     this.last=time;
-    this.tracks = this.tracks.filter(o => time-o.seen <= (o.latched ? 1.5 : maxGap));
-    for (const o of this.tracks) if (time-o.seen>maxGap) { o.rest=null; o.count=0; }
+    this.tracks = this.tracks.filter(o => time-o.seen <= (o.latched ? 1.5 : maxGap)+epsilon);
+    for (const o of this.tracks) if (time-o.seen>maxGap+epsilon) { o.rest=null; o.count=0; }
     const people = independentPoses(poses)
       .map(p => ({points:p.arms,f:features(p)})).filter(({f}) => f && f.s>=46);
     const events=[], active=[];
-    const matched = associate(people,this.tracks);
+    const solo = continuous && poses.length===1 && this.tracks.length===1;
+    const matched = associate(people,this.tracks,previous,dt,solo);
     for (const person of matched) {
       const {points,f} = person;
       let track = person.track;
       if (!track) { track={count:0,rest:null,latched:false}; this.tracks.push(track); }
       const observed = continuous && track.seen===previous ? dt : 0;
+      // Reacquiring an unconfirmed pose after an occlusion needs much
+      // stronger evidence than following it through consecutive frames.
+      if (track.count && track.seen!==previous && !track.latched &&
+          (Math.hypot(track.x-f.x,track.y-f.y)>.08*f.s ||
+           Math.abs(Math.log(track.s/f.s))>.12 ||
+           points.some((p,i)=>distance(p,track.points[i])>.16*f.s))) track.count=0;
+      track.motion=solo && observed>0 && track.count && f.candidate && !f.partial
+        ? {x:(f.x-track.x)/dt,y:(f.y-track.y)/dt} : null;
+      track.points=points;
       Object.assign(track,{seen:time,x:f.x,y:f.y,s:f.s});
       const yes = f.candidate && score(f.vector,weights)>=threshold;
       if (!yes) {
         track.count=0;
         track.rest = track.rest===null ? 0 : track.rest+observed;
-        if (track.rest>=.85) track.latched=false;
+        if (track.rest+epsilon>=.85) track.latched=false;
         continue;
       }
       track.rest=null;

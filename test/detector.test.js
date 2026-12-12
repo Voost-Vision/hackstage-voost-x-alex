@@ -18,6 +18,23 @@ function sample(detector, poses, start=0, end=40) {
   return events;
 }
 
+test('a smooth pan with one coherent skeleton can accelerate without giving time to a different shape', () => {
+  function run(variant) {
+    const detector=new Detector(), events=[];
+    for (let i=0;i<16;i++) {
+      const dx=i<6 ? 16*i : 80+(i-5)*25;
+      const move=([x,y])=>[x+dx,y];
+      const p={crown:move(high.crown),span:100,shoulders:high.shoulders.map(move),arms:high.arms.map(move)};
+      if (variant==='different' && i>=6) p.arms[2][1]-=18;
+      events.push(...detector.observe(variant==='gap' && i===5 ? [] : [p],i/10).events);
+    }
+    return events.map(e=>e.time);
+  }
+  assert.deepEqual(run('continuous'),[1.2]);
+  assert.deepEqual(run('different'),[]);
+  assert.deepEqual(run('gap'),[]);
+});
+
 test('a brief crossing is ignored and a held overhead X only signals again after release', () => {
   const detector = new Detector();
   assert.equal(sample(detector, [high], 0, 5).length, 0);

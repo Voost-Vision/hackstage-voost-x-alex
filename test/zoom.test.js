@@ -64,6 +64,60 @@ test('reframing cannot finish the previous hold even for identical arm coordinat
   }
 });
 
+test('zoom does not repeat an already signalled X or carry partial progress', () => {
+  const base={crown:[480,250],span:90,shoulders:[[435,322],[525,322]],
+    arms:[[445,240],[515,240],[502,190],[458,190]]};
+  const scale=([x,y])=>[480+2*(x-480),270+2*(y-270)];
+  const closer={crown:scale(base.crown),span:180,shoulders:base.shoulders.map(scale),arms:base.arms.map(scale)};
+  for (const last of [9,15]) {
+    let detector=new Detector(), count=0;
+    const f=new Framing(prev=>{detector=detector.reframed(prev,f.crop,960,540)});
+    f.resize(1920,1080);
+    for(let i=0;i<=last;i++) count+=detector.observe([base],i/10).events.length;
+    assert.equal(count,last===15 ? 1 : 0);
+    f.set(2);
+    assert.equal(f.focus({x:.5,y:.5}),false);
+    for(let i=1;i<=26;i++) {
+      count+=detector.observe([closer],(last+i)/10).events.length;
+      assert.equal(count,last===15 || i>=13 ? 1 : 0);
+    }
+  }
+});
+
+test('individual framing preserves vertical reach and maps only the analysed strip', () => {
+  const f=new Framing(()=>{});
+  f.resize(3840,2160);
+  assert.equal(f.setIndividual(true),true);
+  assert.deepEqual(f.crop,{x:1110,y:0,w:1620,h:2160});
+  assert.deepEqual(f.monitor,{width:720,height:960});
+  f.focus({x:1,y:.3},true);
+  assert.deepEqual(f.crop,{x:2220,y:0,w:1620,h:2160});
+  let drawn;
+  const canvas={};
+  drawVideoFrame(canvas,{drawImage(...a){drawn=a.slice(1)}},{videoWidth:3840,videoHeight:2160},f.crop,true);
+  assert.deepEqual(drawn,[2220,0,1620,2160,0,0,720,960]);
+  f.set(2,.5,.5);
+  assert.deepEqual(f.crop,{x:1515,y:540,w:810,h:1080});
+  assert.equal(f.setIndividual(false),true);
+  assert.deepEqual(f.crop,{x:0,y:0,w:3840,h:2160});
+  f.resize(1080,1920);
+  assert.equal(f.setIndividual(true),false);
+  assert.deepEqual(f.crop,{x:0,y:0,w:1080,h:1920});
+});
+
+test('changing the display aspect cannot duplicate the same X',()=>{
+  const base={crown:[480,250],span:90,shoulders:[[435,322],[525,322]],
+    arms:[[445,240],[515,240],[502,190],[458,190]]};
+  const move=([x,y])=>[(x-480)*960/540+360,y*960/540];
+  const portrait={crown:move(base.crown),span:160,shoulders:base.shoulders.map(move),arms:base.arms.map(move)};
+  let d=new Detector(), count=0;
+  for(let i=0;i<15;i++) count+=d.observe([base],i/10).events.length;
+  assert.equal(count,1);
+  d=d.reframed(cropFor(1920,1080),{x:555,y:0,w:810,h:1080},960,540,{width:720,height:960});
+  for(let i=15;i<35;i++) count+=d.observe([portrait],i/10).events.length;
+  assert.equal(count,1);
+});
+
 test('signal region maps back to native coordinates and clips to the chosen area', () => {
   const crop = {x:300,y:150,w:320,h:180};
   const roi = signalRegion(crop,{width:960,height:540},[[0,530],[240,540],[230,300],[0,300]]);

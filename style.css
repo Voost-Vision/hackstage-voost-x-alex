@@ -41,6 +41,13 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 .screen{position:relative;background:#060808;aspect-ratio:16/9;flex:auto;overflow:hidden}
 #screen,#handLayer{position:absolute;width:100%;height:100%;object-fit:contain;inset:0}
 #handLayer{pointer-events:none}
+#guideBar{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;padding:10px 15px;border-bottom:1px solid var(--line);background:#16201d;color:#dcf7ed;font-size:14px;line-height:1.4}
+#guideBar[data-active="true"]{color:var(--lime)}
+#cadence{white-space:nowrap;color:#c1d5cc;font:12px var(--mono)}
+#cadence[data-slow="true"],#possible h3{color:#ffd58c}
+#possible{padding:14px;border-bottom:1px solid var(--line)}
+#possible p{font-size:13px;line-height:1.45;margin:6px 0 12px;color:#c3d0ca}
+#possible .event{width:100%;margin:6px 0}
 #handBar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 18px;background:#101615;border-bottom:1px solid var(--line)}
 #handBar label{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;font-size:14px;font-weight:600;flex:none}
 #trackHands{accent-color:#62f5d6}
@@ -62,6 +69,7 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 .zoom-row label,#analysisBar label{font-size:14px;font-weight:600}
 .zoom-row output{font:15px var(--mono);color:var(--lime);display:inline-block;min-width:5ch}
 input[type=range]{accent-color:var(--lime);height:44px;min-width:0;flex:1;margin:0;cursor:pointer}
+#individualRow{display:flex;align-items:center;gap:8px;min-height:44px;font-size:14px;cursor:pointer}
 .overview-row{margin:8px 0 12px}
 #overview{width:clamp(112px,28%,178px);height:98px;object-fit:contain;background:#060808;border-radius:4px;flex:none}
 #scope{font-size:14px;color:var(--lime)}

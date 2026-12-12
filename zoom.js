@@ -25,29 +25,52 @@ export class Framing {
     this.onChange = onChange;
     this.width = this.height = 0;
     this.zoom = 1;
+    this.individual = false;
     this.cx = this.cy = .5;
   }
   get crop() {
-    return cropFor(this.width, this.height, this.zoom, this.cx, this.cy);
+    const crop = cropFor(this.width, this.height, this.zoom, this.cx, this.cy);
+    if (this.individual) {
+      // Preserve the vertical field of view, including hands above the head.
+      crop.w = Math.min(crop.w, Math.max(1, Math.round(crop.h * .75)));
+      crop.x = clamp(Math.round(this.cx * this.width - crop.w / 2), 0, this.width - crop.w);
+    }
+    return crop;
+  }
+  get monitor() {
+    return monitorSize(this.width, this.height, this.individual);
+  }
+  setIndividual(enabled) {
+    if (enabled === this.individual || (enabled && this.width <= Math.round(this.height * .75))) return false;
+    const previous = this.crop;
+    this.individual = enabled;
+    this.zoom = 1;
+    this.cx = this.cy = .5;
+    this.onChange(previous);
+    return true;
   }
   resize(width, height) {
     if (width === this.width && height === this.height) return;
     this.width = width;
     this.height = height;
+    this.individual = false;
     this.zoom = 1;
     this.cx = this.cy = .5;
     this.onChange();
   }
   set(zoom, x = this.cx, y = this.cy) {
     const factor = Number.isFinite(zoom) ? clamp(zoom, 1, 12) : 1;
-    const cx = factor === 1 ? .5 : fraction(x), cy = factor === 1 ? .5 : fraction(y);
-    if (factor === this.zoom && cx === this.cx && cy === this.cy) return;
+    const cx = factor === 1 && !this.individual ? .5 : fraction(x);
+    const cy = factor === 1 ? .5 : fraction(y);
+    if (factor === this.zoom && cx === this.cx && cy === this.cy) return false;
+    const previous=this.crop;
     Object.assign(this, {zoom: factor, cx, cy});
-    this.onChange();
+    this.onChange(previous);
+    return true;
   }
   focus({x, y}, overview = false) {
     const crop = overview ? cropFor(this.width, this.height) : this.crop;
-    this.set(this.zoom === 1 ? 3 : this.zoom,
+    return this.set(this.zoom === 1 && !this.individual ? 3 : this.zoom,
       (crop.x + x * crop.w) / this.width, (crop.y + y * crop.h) / this.height);
   }
 }
@@ -99,9 +122,13 @@ export function analysisFrame(video, crop, {width, height}, context) {
   return canvas;
 }
 
-export function drawVideoFrame(canvas, context, video, crop = cropFor(video.videoWidth, video.videoHeight)) {
+function monitorSize(w, h, individual) {
+  return fit(individual ? Math.min(w, Math.round(h * .75)) : w, h, 960);
+}
+
+export function drawVideoFrame(canvas, context, video, crop = cropFor(video.videoWidth, video.videoHeight), individual = false) {
   const {videoWidth: w, videoHeight: h} = video;
-  const {width, height} = fit(w, h, 960);
+  const {width, height} = monitorSize(w, h, individual);
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;

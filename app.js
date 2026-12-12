@@ -2,6 +2,10 @@ import { drawScene } from './scene.js';
 import { Detector, holdSeconds } from './detector.js';
 import { makeCameraModel } from './vision.js';
 import { HandOverlay } from './hands.js';
+import { liveGuidance } from './guidance.js';
+import { Cadence } from './cadence.js';
+import { CrossReview } from './cross-review.js';
+import { SleeveReview } from './sleeve-review.js';
 import { Framing, AnalysisResolution, analysisFrame, pointInImage, drawVideoFrame, drawOverview, cameraZoom } from './zoom.js';
 import { captureDetail, signalRegion, DetailPanel } from './detail.js';
 import { LiveClarity } from './clarity.js';
@@ -108,19 +112,41 @@ function monitor() {
   const archive = byId('archive'), saveTests = byId('saveTests');
   const local = isLaptop(location.origin,archive.dataset.archivePort);
   const pendingRuns = new Set();
+  const cadence = new Cadence(), secondary = new CrossReview(), sleeves = new SleeveReview();
+  let lastSuggestion=-Infinity;
+  const guideBar = byId('guideBar'), rate = byId('cadence');
+  const suggestions = byId('suggestions'), possible = byId('possible');
+  function clearFeedback() {
+    cadence.reset();
+    secondary.reset();
+    sleeves.reset();
+    guideBar.hidden = true;
+    rate.textContent = '';
+  }
+  function feedback(landmarks, result, time) {
+    const {hz,slow} = cadence.push(time);
+    rate.textContent = hz ? hz.toFixed(1).replace('.',',') + ' analize/s' + (slow ? ' · lent' : '') : '';
+    rate.dataset.slow = String(slow);
+    guideBar.dataset.active = String(result.active.length>0);
+    byId('guidance').textContent = liveGuidance(landmarks, result);
+    guideBar.hidden = false;
+  }
   archive.hidden = !local;
   saveTests.checked = local;
   let session, detector, mode, reviewing, model, url, selectedFile, run;
   let phase, raf, generation = 0, lastSample, lastMediaTime, lastFresh, recordTimer;
   let adjusting = false;
-  const framing = new Framing(() => {
+  const framing = new Framing(previous => {
     // A held gesture must start over even when its new position looks identical.
-    detector = new Detector();
+    detector = previous ? detector.reframed(previous,framing.crop,canvas.width,canvas.height,framing.monitor) : new Detector();
     detail.clear();
     hands.clear();
+    clearFeedback();
     resetAnalysis();
     if (!framing.width) return;
-    const cropped = framing.zoom > 1;
+    byId('individualRow').hidden = framing.width <= Math.round(framing.height*.75);
+    byId('individual').checked = framing.individual;
+    const cropped = framing.individual || framing.zoom > 1;
     zoom.value = framing.zoom;
     byId('factor').textContent = factorLabel(framing.zoom);
     byId('scope').dataset.crop = String(cropped);
@@ -136,6 +162,10 @@ function monitor() {
 
   function trackingControls() {
     byId('handBar').hidden = mode === 'demo';
+    if (!trackHands.checked || compareOriginal || adjusting) {
+      secondary.reset();
+      sleeves.reset();
+    }
     hands.setState(mode === 'demo' || !trackHands.checked ? 'off'
       : !['playing','loading','paused'].includes(phase) ? phase
       : compareOriginal ? 'original' : adjusting ? 'zoom'
@@ -156,7 +186,7 @@ function monitor() {
       byId('resolution').textContent = byId('analysisResolution').textContent = '';
       return;
     }
-    byId('resolution').textContent = (framing.zoom > 1 ? 'Decupaj' : 'Sursă') + ' · ' + crop.w + ' × ' + crop.h + ' px';
+    byId('resolution').textContent = (framing.individual || framing.zoom > 1 ? 'Decupaj' : 'Sursă') + ' · ' + crop.w + ' × ' + crop.h + ' px';
     showAnalysis();
   }
   // Changing only the input size preserves the current hold and its latch.
@@ -281,7 +311,7 @@ function monitor() {
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
     framing.resize(video.videoWidth, video.videoHeight);
     const crop = framing.crop;
-    drawVideoFrame(sourceFrame, raw, video, crop);
+    drawVideoFrame(sourceFrame, raw, video, crop, framing.individual);
     displayFrame();
     drawOverview(overview, video, crop);
     if (framingBar.hidden) {
@@ -297,8 +327,7 @@ function monitor() {
       if (framingBar.hidden) return;
       const point = pointInImage(surface.getBoundingClientRect(), surface, event.clientX, event.clientY);
       if (!point) return;
-      framing.focus(point, surface === overview);
-      renderVideo();
+      if (framing.focus(point, surface === overview)) renderVideo();
     };
     surface.onkeydown = event => {
       if (framingBar.hidden) return;
@@ -306,17 +335,17 @@ function monitor() {
         ArrowDown:[.5,.75], Enter:[.5,.5], ' ':[.5,.5]}[event.key];
       if (!point) return;
       event.preventDefault();
-      framing.focus({x: point[0], y: point[1]});
-      renderVideo();
+      if (framing.focus({x: point[0], y: point[1]})) renderVideo();
     };
   }
   zoom.oninput = () => {
-    framing.set(zoom.valueAsNumber);
-    renderVideo();
+    if (framing.set(zoom.valueAsNumber)) renderVideo();
+  };
+  byId('individual').onchange = event => {
+    if (framing.setIndividual(event.target.checked)) renderVideo();
   };
   byId('resetZoom').onclick = () => {
-    framing.set(1);
-    renderVideo();
+    if (framing.setIndividual(false) || framing.set(1)) renderVideo();
   };
   byId('enhance').onclick = () => {
     if (framingBar.hidden || video.readyState < 2) return;
@@ -398,6 +427,7 @@ function monitor() {
 
   function controls(next) {
     phase = next;
+    if (phase!=='playing') clearFeedback();
     trackingControls();
     const camera = mode === 'camera', running = phase === 'playing', busy = phase === 'loading';
     play.hidden = camera && (running || busy);
@@ -419,7 +449,8 @@ function monitor() {
     byId('count').textContent = pending;
     byId('total').textContent = total;
     byId('closed').textContent = total - pending;
-    byId('empty').hidden = pending > 0;
+    possible.hidden = !suggestions.childElementCount;
+    byId('empty').hidden = pending > 0 || !possible.hidden;
     byId('emptyTitle').textContent = total ? 'Toate semnalele au fost închise' : 'Niciun semnal';
   }
 
@@ -447,6 +478,48 @@ function monitor() {
     ctx.restore();
   }
 
+  function checkHands(sample, data) {
+    if (!sample.landmarks || phase!=='playing' || mode==='demo' || adjusting || compareOriginal) return;
+    const {width,pixels,handedness,landmarks} = data;
+    const pairs = landmarks.map((points,i) => ({
+      landmarks:points, handedness:handedness?.[i]?.[0]?.categoryName, score:handedness?.[i]?.[0]?.score,
+    }));
+    const hit = secondary.observe(sample.landmarks,pairs,width,pixels?.length/(4*width),sample.frame/1000,sample.primary);
+    if (!hit || !pixels) return;
+    // Keep the clean, exact frame the worker actually saw, not a later video
+    // frame. This card has no automatic event index and no archive verdict.
+    const snapshot = document.createElement('canvas');
+    snapshot.width=width;
+    snapshot.height=pixels.length/(4*width);
+    snapshot.getContext('2d').putImageData(new ImageData(pixels,width),0,0);
+    suggest(sample.frame,hit,snapshot);
+  }
+
+  function suggest(frame,hit,snapshot,sleeve=false) {
+    if (frame-lastSuggestion<holdSeconds*1000) return;
+    lastSuggestion=frame;
+    const card=document.createElement('button'), title=document.createElement('span');
+    const when=document.createElement('small'), action=document.createElement('em');
+    card.className='event';
+    title.textContent=sleeve ? 'Posibil X · verifică mânecile'
+      : hit.ambiguous ? 'Brațe suprapuse · asociere incertă' : 'Posibil X · verifică brațele';
+    when.textContent=clock(frame)+' · '+hit.held.toFixed(1).replace('.',',')+' s';
+    action.textContent='Vezi originalul →';
+    title.append(when,action);
+    card.append(snapshot,title);
+    card.onclick=()=>{
+      reviewing=card;
+      byId('reviewTitle').textContent='Verifică indiciul';
+      byId('frame').replaceChildren(capture(snapshot));
+      byId('enhanceSignal').hidden=true;
+      byId('detail').textContent='Indiciu pentru verificare manuală. Urmărește fiecare braț de la umăr la mână. Imaginea trebuie să arate un singur corp cu antebrațele în X în dreptul capului sau deasupra. Închiderea nu generează o alertă.';
+      review.returnValue='back';
+      review.showModal();
+    };
+    suggestions.prepend(card);
+    counts();
+  }
+
   function flag(frame, {points, partial, inferredHead, level, held}, sampledAt) {
     const card = document.createElement('button');
     card.className = 'event';
@@ -467,6 +540,7 @@ function monitor() {
     card.append(snapshot, label);
     card.onclick = () => {
       reviewing = card;
+      byId('reviewTitle').textContent='Verifică semnalul';
       byId('frame').replaceChildren(capture(snapshot));
       byId('enhanceSignal').hidden = !region;
       byId('enhanceSignal').onclick = region ? () => detail.open(region, 'Semnal · ' + location.textContent, clarity.valueAsNumber) : null;
@@ -487,10 +561,10 @@ function monitor() {
 
   review.onclose = () => {
     if (reviewing && ['verified','dismiss'].includes(review.returnValue)) {
-      run?.verdict(Number(reviewing.dataset.event),review.returnValue);
+      if (reviewing.dataset.event!==undefined) run?.verdict(Number(reviewing.dataset.event),review.returnValue);
       reviewing.remove();
       counts();
-      (items.firstElementChild || (play.hidden ? stop : play)).focus({preventScroll: true});
+      (items.firstElementChild || suggestions.firstElementChild || (play.hidden ? stop : play)).focus();
     }
     reviewing = null;
     byId('enhanceSignal').onclick = null;
@@ -541,11 +615,21 @@ function monitor() {
           const frame = mode === 'video' ? Math.round(lastMediaTime * 1000) : time;
           renderVideo();
           if (!adjusting) {
-            hands.sample(raw);
+            const sample = {frame};
+            hands.sample(raw, data => checkHands(sample, data));
             const started = performance.now();
             const pixels = analysisFrame(video, analysis.crop, analysis.size, input);
             const {poses, people, landmarks} = model.run(pixels, frame / 1000, canvas);
             const result = detector.observe(poses, frame / 1000);
+            sample.landmarks = landmarks;
+            // A single plausible Pose frame can disappear on the next
+            // sample. Only a sustained X suppresses the independent review.
+            sample.primary = result.active.some(item => item.sustained);
+            if (trackHands.checked && !compareOriginal) {
+              const hint=sleeves.observe(landmarks,raw,frame / 1000,sample.primary);
+              if (hint) suggest(frame,hint,capture(sourceFrame),true);
+            }
+            feedback(landmarks, result, frame / 1000);
             const elapsed = performance.now() - started;
             observe(result, frame, time, result.visible < people);
             hands.showPose(landmarks, canvas);
@@ -553,6 +637,7 @@ function monitor() {
           }
           updateTime(frame);
         } else if (time - lastFresh > 900) {
+          clearFeedback();
           if (mode==='camera' && !markX.disabled) {
             session.frameGap = true;
             markX.disabled = true;
@@ -592,6 +677,8 @@ function monitor() {
   }
 
   function reset(source, file, reason='source-change') {
+    suggestions.replaceChildren();
+    lastSuggestion=-Infinity;
     session?.pause();
     finishArchive(reason);
     run = null;

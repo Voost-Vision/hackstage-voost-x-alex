@@ -55,7 +55,21 @@ export function features({crown, span, shoulders, arms, upperLinks, inferredHead
   if (partial && (inferredHead || !upperLinks?.[0] || !upperLinks[1])) return null;
   const s = partial ? span : distance(...shoulders);
   if (s < .60*span || s > 1.65*span) return null;
-  const local = p => [(p[0]-crown[0])/s, (p[1]-crown[1])/s];
+  // Express the crossing in the participant's frame. Only compensate
+  // modest camera roll with two visible shoulders. Reject steep tilts
+  // just as for upright images, instead of rotating a sideways body up.
+  let sine=0, cosine=1;
+  if (!partial) {
+    const [a,b]=shoulders;
+    const tilt=(b[1]-a[1])/s*Math.sign(b[0]-a[0]);
+    if (Math.abs(tilt)>.45) return null;
+    sine=tilt;
+    cosine=Math.sqrt(1-tilt*tilt);
+  }
+  const local = p => {
+    const dx=(p[0]-crown[0])/s, dy=(p[1]-crown[1])/s;
+    return [dx*cosine+dy*sine, dy*cosine-dx*sine];
+  };
   let [l,r] = shoulders.map(p => p && local(p));
   let [a,b,u,v] = arms.map(local);
   if (partial ? a[0] > b[0] : l[0] > r[0]) [l,r,a,b,u,v] = [r,l,b,a,v,u];

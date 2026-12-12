@@ -42,6 +42,9 @@
           <canvas id="handLayer" width="960" height="540" aria-hidden="true" hidden></canvas>
           <div id="notice" role="status" hidden></div>
         </div>
+        <div id="guideBar" hidden>
+          <strong id="guidance"></strong><span id="cadence"></span>
+        </div>
         <div id="handBar" hidden>
           <label><input id="trackHands" type="checkbox" checked autocomplete="off" aria-describedby="handStatus">Mâini live</label>
           <span id="handStatus">În așteptare</span>
@@ -71,6 +74,7 @@
             <input id="zoom" type="range" min="1" max="12" value="1" step="0.25">
             <button id="resetZoom">Reset 1×</button>
           </div>
+          <label id="individualRow" hidden><input type="checkbox" id="individual" autocomplete="off" aria-describedby="scope zoomHint">Cadru individual · păstrează înălțimea și taie lateralele</label>
           <div class="overview-row">
             <canvas id="overview" width="320" height="180" role="button" tabindex="0" aria-label="Ansamblu. Alege centrul cu săgețile sau apasă Enter pentru zoom"></canvas>
             <div>
@@ -114,6 +118,11 @@
       <aside>
         <div class="side-head"><h2>De verificat</h2><b id="count" aria-live="polite">0</b></div>
         <div id="items"></div>
+        <section id="possible" hidden aria-label="Revizuire suplimentară">
+          <h3>De analizat separat</h3>
+          <p>Indiciu din mâini și brațe. Verifică dacă sunt ale aceleiași persoane. Nu se numără ca semnal automat.</p>
+          <div id="suggestions"></div>
+        </section>
         <div id="empty">
           <svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="39"/><circle cx="40" cy="40" r="27"/><path d="M30 33v-4h5m10 0h5v4m0 14v4h-5m-10 0h-5v-4M23 40h34" /></svg>
           <strong id="emptyTitle">Niciun semnal</strong>
