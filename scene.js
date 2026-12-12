@@ -70,13 +70,13 @@ export function drawScene(ctx, seconds) {
       for(const [amount,arm,forearm] of [
         [vee,2.67,2.8], [clap,3.04,3.77+.11*sin(t*12)],
         [inner,2.95,2.18], [waving,2.46,3.14+.62*sin(t*8)],
-        [chest,-.16,-2.32], [face,3.40,3.865], [high,3.30,3.97],
+        [chest,-.16,-2.32], [face,3.42,3.98], [high,3.30,3.97],
       ]){
         upper=mix(upper,arm,amount);lower=mix(lower,forearm,amount);
       }
       const sx=x+s*60,ex=sx+s*108*sin(upper);
       // The elbows project forward as the second valid X covers the face.
-      const ey=y+mix(108*cos(upper),-26,face);
+      const ey=y+mix(108*cos(upper),-35,face);
       const wx=ex+s*94*sin(lower),wy=ey+94*cos(lower);
       line(sx,y,ex,ey,26,shirt);line(sx,y,ex,ey,5,'#92acff');
       line(ex,ey,wx,wy,24,'#173455');line(ex,ey,wx,wy,19,'#48c8ff');
