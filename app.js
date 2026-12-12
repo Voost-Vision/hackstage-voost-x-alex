@@ -80,7 +80,6 @@ const clock = ms => {
   const seconds = Math.floor(ms / 1000);
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
 };
-const labels = {demo: 'Simulare', camera: 'Cameră', video: 'Video local'};
 const holdLabel = String(holdSeconds).replace('.', ',') + ' s';
 const tips = {
   demo: ['Simulare de un minut', 'Urmărește coatele verzi și încheieturile galbene. Spre final, participantul își acoperă fața cu X-ul pentru mai mult de ' + holdLabel + '.'],
@@ -89,6 +88,9 @@ const tips = {
 };
 
 function monitor() {
+  const drone = location.origin === 'http://127.0.0.1:8797' &&
+    (document.documentElement?.dataset?.drone === '1' || document.body?.dataset?.drone === '1');
+  const labels = {demo:'Simulare', camera:drone ? 'DJI MINI 2' : 'Cameră', video:'Video local'};
   const byId = id => document.getElementById(id);
   const canvas = byId('screen'), context = canvas.getContext('2d');
   const sourceFrame = document.createElement('canvas');
@@ -299,7 +301,7 @@ function monitor() {
 
   function configuration() {
     return {at_ms:session.elapsed(),hold_ms:holdSeconds*1000,zoom:framing.zoom,
-      camera_zoom:cameraZoom(video.srcObject?.getVideoTracks()[0])?.value ?? null,
+      camera_zoom:drone ? null : cameraZoom(video.srcObject?.getVideoTracks()[0])?.value ?? null,
       ...(mode === 'demo' ? {} : analysis.settings),
       crop:framing.width ? framing.crop : null,source_width:framing.width || (mode==='demo'?960:null),
       source_height:framing.height || (mode==='demo'?540:null),clarity:clarity.valueAsNumber,original:compareOriginal};
@@ -338,6 +340,10 @@ function monitor() {
   };
 
   function cameraNotice() {
+    if (drone) {
+      notice('Când receptorul primește imaginea de la DJI MINI 2, apasă „'+play.textContent+'”.');
+      return;
+    }
     notice(local && saveTests.checked
       ? 'Alege camera și apasă „Înregistrează proba”. Filmăm fără microfon, chiar și fără semnalări.'
       : 'Camera este oprită. Alege sursa și apasă „'+play.textContent+'”.');
@@ -458,7 +464,7 @@ function monitor() {
   };
 
   function showCameraZoom(track) {
-    const settings = cameraZoom(track);
+    const settings = drone ? null : cameraZoom(track);
     byId('cameraZoomRow').hidden = !settings;
     if (!settings) return;
     Object.assign(deviceZoom, settings);
@@ -467,6 +473,7 @@ function monitor() {
   }
 
   deviceZoom.onchange = async () => {
+    if (drone) return;
     const track = video.srcObject?.getVideoTracks()[0];
     if (adjusting || !cameraZoom(track)) return;
     const token = generation, requested = deviceZoom.valueAsNumber;
@@ -538,8 +545,8 @@ function monitor() {
       : phase === 'finished' ? 'Reia' : camera ? cameraAction : 'Pornește';
     byId('restart').hidden = progress.hidden = byId('duration').hidden = camera;
     byId('restart').disabled = busy;
-    byId('devices').hidden = byId('flip').hidden = !camera;
-    byId('flip').disabled = device.disabled = busy;
+    byId('devices').hidden = byId('flip').hidden = drone || !camera;
+    byId('flip').disabled = device.disabled = drone || busy;
     stop.hidden = !camera || !(running || busy);
     recordingControls();
   }
@@ -818,6 +825,8 @@ function monitor() {
 
   function release() {
     generation++;
+    droneController?.abort();
+    droneController = null;
     adjusting = false;
     showCameraZoom(null);
     stopPlayback();
@@ -868,7 +877,7 @@ function monitor() {
     }
     byId('source').textContent = (zone + ' · ' + labels[mode]).toUpperCase();
     byId('source').dataset.source = mode;
-    byId('mode').textContent = tips[mode][0];
+    byId('mode').textContent = drone && mode === 'camera' ? 'Încadrare · DJI MINI 2' : tips[mode][0];
     byId('hint').textContent = tips[mode][1];
     canvas.width = sourceFrame.width = 960;
     canvas.height = sourceFrame.height = 540;
@@ -925,6 +934,7 @@ function monitor() {
     clearFraming();
     context.clearRect(0, 0, canvas.width, canvas.height);
     controls('stopped');
+    if (drone && mode === 'camera') message += ' Pentru reconectare, apasă „'+play.textContent+'”.';
     notice(message);
     indicate(isError ? 'Analiză întreruptă' : 'Cameră oprită', '', isError);
   }
@@ -934,7 +944,7 @@ function monitor() {
   }
 
   async function listCameras(token) {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
+    if (drone || !navigator.mediaDevices?.enumerateDevices) return;
     try {
       const inputs = (await navigator.mediaDevices.enumerateDevices())
         .filter(input => input.kind === 'videoinput' && input.deviceId);
@@ -947,6 +957,77 @@ function monitor() {
       device.value = selected;
       if (!device.value) device.value = 'user';
     } catch { /* The front/back choices also work without a device list. */ }
+  }
+
+  function recordCamera(save, requestedPose) {
+    if (save) beginArchive();
+    run?.camera(video.srcObject);
+    // Full can reset the selector to Lite before REC. Keep the original choice for diagnostics.
+    if (requestedPose === 'full' && pose.model && run?.recording) {
+      run.poseModel(pose.model.variant,Boolean(pose.warning),requestedPose);
+    }
+    recordingControls();
+  }
+
+  let droneController;
+  async function startDrone(current, preparePose) {
+    const controller = new AbortController();
+    droneController = controller;
+    const {signal} = controller;
+    const requestedPose = pose.select.value;
+    let save = local && saveTests.checked;
+    if (save) saveTests.addEventListener('change',() => { save = false; },{once:true,signal});
+    let pendingStream;
+    try {
+      await preparePose('Se pregătește analiza X pentru DJI MINI 2…');
+      if (!current()) return;
+      if (!pose.model) return fail('Analiza X nu a putut porni. Verifică modelul de postură.');
+      notice('Se așteaptă transmisia DJI MINI 2…');
+      const {openDrone} = await import('./drone-reader.js');
+      if (!current()) return;
+      pendingStream = await openDrone({signal,onStatus:message => {
+        if (current() && phase === 'loading') notice(message);
+      }});
+      if (!current()) return;
+      const [track] = pendingStream.getVideoTracks();
+      if (!track || track.readyState === 'ended' || pendingStream.active === false ||
+          pendingStream.getTracks().length !== 1) {
+        fail('Imaginea de la DJI MINI 2 nu este disponibilă. Verifică receptorul.');
+        return;
+      }
+      video.srcObject = pendingStream;
+      pendingStream = null; // From here on release() owns the stream.
+
+      const disconnected = () => {
+        if (current()) fail('Transmisia DJI MINI 2 s-a întrerupt. Verifică receptorul.');
+      };
+      const {onended,onerror} = video;
+      const timeout = setTimeout(disconnected,10000);
+      video.onended = video.onerror = disconnected;
+      track.onended = disconnected;
+      video.srcObject.addEventListener?.('inactive',disconnected,{signal});
+      signal.addEventListener('abort',() => {
+        clearTimeout(timeout);
+        track.onended = null;
+        video.onended = onended;
+        video.onerror = onerror;
+      },{once:true});
+
+      // A receiver can return a live track before any frames are available.
+      watchVideoFrames();
+      await video.play();
+      if (!current()) return;
+      clearTimeout(timeout);
+      if (track.readyState === 'ended' || track.muted || video.readyState < 2 ||
+          !video.videoWidth || !video.videoHeight) return disconnected();
+      recordCamera(save,requestedPose);
+    } catch {
+      if (current()) fail('Nu am primit imagine de la DJI MINI 2. Verifică transmisia și receptorul.');
+      return;
+    } finally {
+      pendingStream?.getTracks?.().forEach(track => track.stop());
+    }
+    beginAnalysis();
   }
 
   async function start() {
@@ -968,6 +1049,7 @@ function monitor() {
           if (current()) fail('Modelul local nu poate fi încărcat. Verifică instalarea sau folosește simularea.');
         }
       }
+      if (drone && mode === 'camera') return startDrone(current,preparePose);
       if (mode === 'camera') {
         if (!navigator.mediaDevices?.getUserMedia) {
           fail('Camera necesită acces prin HTTPS sau localhost și un browser cu permisiune pentru cameră.');
@@ -1002,13 +1084,7 @@ function monitor() {
           device.value = selected;
           video.srcObject = pendingStream;
           pendingStream = null;
-          if (save) beginArchive();
-          run?.camera(video.srcObject);
-          // Full can reset the selector to Lite before REC. Keep the original choice for diagnostics.
-          if (requestedPose === 'full' && pose.model && run?.recording) {
-            run.poseModel(pose.model.variant,Boolean(pose.warning),requestedPose);
-          }
-          recordingControls();
+          recordCamera(save,requestedPose);
           showCameraZoom(track);
           track.onended = () => {
             if (token === generation) fail('Camera s-a deconectat. Verifică dispozitivul și repornește camera.');
@@ -1037,6 +1113,10 @@ function monitor() {
       }
       if (token !== generation) return;
     }
+    beginAnalysis();
+  }
+
+  function beginAnalysis() {
     notice();
     controls('playing');
     session.start();
@@ -1048,8 +1128,14 @@ function monitor() {
     tick();
   }
 
-  play.onclick = () => phase === 'playing' ? pause() : start();
-  byId('restart').onclick = () => { reset(mode,undefined,'restart'); start(); };
+  play.onclick = () => {
+    if (drone && mode === 'camera' && (document.hidden || phase === 'playing')) return;
+    return phase === 'playing' ? pause() : start();
+  };
+  byId('restart').onclick = () => {
+    reset(mode,undefined,'restart');
+    if (!drone || mode !== 'camera') start();
+  };
   buttons.demo.onclick = () => { if (mode !== 'demo') reset('demo'); };
   buttons.camera.onclick = () => { if (mode !== 'camera') reset('camera'); };
   buttons.video.onclick = () => byId('file').click();
@@ -1060,9 +1146,11 @@ function monitor() {
   };
   stop.onclick = () => halt('Camera este oprită. Poți verifica semnalele rămase.');
   device.onchange = () => {
+    if (drone) return;
     if (mode === 'camera' && phase === 'playing') { reset('camera'); start(); }
   };
   byId('flip').onclick = () => {
+    if (drone) return;
     const facing = video.srcObject?.getVideoTracks()[0]?.getSettings?.().facingMode || device.value;
     device.value = facing === 'environment' ? 'user' : 'environment';
     device.onchange();
@@ -1084,7 +1172,16 @@ function monitor() {
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); });
   window.addEventListener('pagehide', () => { suspend(); finishArchive('pagehide'); });
-  reset('demo');
+  reset(drone ? 'camera' : 'demo');
+  if (drone) {
+    buttons.camera.append(' · DJI MINI 2');
+    import('./drone-panel.js').then(({mountDronePanel}) => mountDronePanel()).catch(() => {
+      if (mode === 'camera' && phase === 'ready') notice('Panoul DJI MINI 2 nu s-a încărcat. Reîncarcă pagina.');
+    });
+  }
 }
 
-if (typeof document !== 'undefined') monitor();
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',monitor,{once:true});
+  else monitor();
+}

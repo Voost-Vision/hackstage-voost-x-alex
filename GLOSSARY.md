@@ -1,5 +1,8 @@
 # Termeni
 
+- **Receptor DJI** — procesul privat de pe laptop care primește video RTMP de la DJI Fly și îl face disponibil aplicației prin WebRTC. Telefonul conectat la telecomandă furnizează transmisia.
+- **Semnal primit pe receptor** — există o transmisie la intrarea receptorului. Operatorul pornește analiza separat și verifică imaginea. Indicatorul REC confirmă înregistrarea pe laptop. „Salvat” confirmă scrierea pe disc.
+
 - **Semn X** — intersecția antebrațelor aceluiași participant rămâne deasupra capului sau la nivelul lui cel puțin 1,2 s. Poate acoperi fața.
 - **Asociere ambiguă** — lipsește legătura unui braț cu corpul sau există repere revendicate de mai multe siluete. Detectorul automat se abține când observă conflictul. Un indiciu poate rămâne pentru verificare manuală.
 - **X în observare** — detectorul urmărește o intersecție compatibilă. „X menținut” cere cel puțin 1,2 s și minimum șase observații acceptate.

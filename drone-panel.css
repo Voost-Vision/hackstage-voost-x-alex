@@ -1,0 +1,144 @@
+/* Keep the monitor close to the source selector on the dedicated page. */
+.intro:has(+ #dronePanel) { margin-block: 16px 12px; }
+
+#dronePanel {
+  margin-bottom: 12px;
+  background: var(--panel);
+  border: 1px solid #35443e;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+#dronePanel [hidden] { display: none !important; }
+.drone-bar, .drone-details {
+  display: grid;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 8px 12px 8px 16px;
+}
+.drone-bar { grid-template-columns: auto minmax(0, 1fr) auto; }
+.drone-title, .drone-state, .drone-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.drone-title { font-size: 16px; font-weight: 650; letter-spacing: -.02em; }
+.drone-title::before {
+  content: "";
+  width: 18px;
+  height: 13px;
+  flex: none;
+  border-radius: 5px;
+  border: 1.5px solid #9de9d7;
+  background: radial-gradient(circle, transparent 3px, #9de9d7 3px 4px, transparent 4.5px);
+}
+.drone-state {
+  padding-inline-start: 18px;
+  border-inline-start: 1px solid #3c4945;
+  color: #c1d5cc;
+}
+.drone-state::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.drone-state[data-state=waiting] { color: #91e6d4; }
+.drone-state[data-state=received] { color: var(--lime); }
+.drone-state[data-state=offline], .drone-local { color: var(--amber); }
+.drone-test {
+  flex: none;
+  padding: 3px 7px;
+  color: #342008;
+  background: var(--amber);
+  font: bold 12px/1.35 var(--mono);
+  letter-spacing: .04em;
+  border-radius: 5px;
+}
+.drone-toggle, .drone-copy {
+  color: var(--lime);
+  background: #202d23;
+  border-color: #53744f;
+}
+.drone-toggle:enabled:hover, .drone-copy:hover { background: #304431; }
+.drone-toggle::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin: -3px 2px 0 4px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.drone-toggle[aria-expanded=true]::after { transform: rotate(225deg); margin-top: 3px; }
+
+.drone-details {
+  border-top: 1px solid var(--line);
+  grid-template-columns: 160px minmax(0, 1.35fr) minmax(280px, 1fr);
+  gap: 14px 22px;
+  padding-block: 12px;
+}
+.drone-qr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  justify-self: center;
+  width: min(160px, 100%);
+  aspect-ratio: 1;
+  text-align: center;
+  color: var(--amber);
+}
+.drone-code, .drone-note { grid-area: 1 / 1; }
+.drone-code {
+  background: white;
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border-radius: 9px;
+  image-rendering: pixelated;
+}
+.drone-steps { margin: 0; padding-inline-start: 1.45em; color: #d7e3df; }
+.drone-steps li + li { margin-top: 6px; }
+.drone-steps li::marker { color: var(--lime); font-weight: bold; }
+.drone-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.drone-label { font-weight: 600; }
+.drone-address {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  font: 13px/1.4 var(--mono);
+  word-break: break-all;
+  resize: vertical;
+  background: var(--bg);
+  border: 1px solid #687e75;
+  border-radius: 8px;
+  color: #e7f2ef;
+}
+.drone-address:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
+.drone-actions { flex-wrap: wrap; }
+.drone-actions button { flex: 1 1 104px; }
+.drone-feedback { color: #b4eddf; font-size: 13px; }
+.drone-feedback:empty { margin-top: -7px; }
+
+@media (max-width: 900px) {
+  .drone-bar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 5px; }
+  .drone-state { border: 0; padding: 0; flex-wrap: wrap; gap: 5px 8px; }
+  .drone-message { flex: 1 1 140px; }
+  .drone-toggle { grid-area: 1 / 2 / 3; }
+  .drone-details { grid-template-columns: 160px minmax(0, 1fr); gap: 12px 16px; }
+  .drone-controls { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .drone-bar, .drone-details { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .drone-toggle { grid-area: auto; margin-top: 4px; }
+  .drone-qr { width: min(180px, 100%); }
+  .drone-title { font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #dronePanel button { transition: none; }
+}

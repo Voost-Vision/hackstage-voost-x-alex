@@ -29,6 +29,10 @@ npm start
 
 Dacă testele trec și serverul pornește, deschide [aplicația de pe laptop](http://127.0.0.1:8796/). Serverul livrează local modelele și biblioteca WebAssembly și ascultă doar pe interfața locală. Pe telefon, camera necesită o conexiune HTTPS privată cu certificat acceptat de browser. Adresa 127.0.0.1 pe telefon desemnează telefonul însuși.
 
+## DJI Mini 2 pe laptop
+
+Telefonul cu DJI Fly se conectează la telecomanda RC-N1. Receptorul privat primește imaginea prin RTMP și o deschide în browser prin WebRTC. Pe Windows, pornește `node drone-start.mjs`, lasă terminalul deschis și folosește [panoul DJI](http://127.0.0.1:8797/?drone=1). Apasă Enter în terminal după salvarea probei pentru a opri receptorul. Vezi [proba la sol și instalarea](DRONA.md).
+
 ## Cum alegi modelul de postură
 
 Pentru **Cameră** sau **Video local**, alege din **Model de postură** înainte să pornești proba. **Demo** folosește reperele animației. **Mod de analiză → Automată** reglează separat rezoluția.
@@ -188,6 +192,10 @@ Imaginea 2× este **o estimare**. Poate accentua zgomotul sau introduce conturur
 Acesta este un prototip pentru probe controlate. O persoană poate dansa făcând un X identic. Distanța, lumina, ocluziile, mișcarea camerei și suprapunerile pot împiedica detecția. Absența unei semnalări nu exclude o cerere de ajutor. Zona indică scena de probă și nu localizează precis participantul. Aplicația nu înlocuiește observarea umană sau serviciile de urgență.
 
 ## Surse și contribuții
+
+- **Receptor DJI Mini 2**. La cererea lui Alex din 12.12.2026, agenți Codex cu GPT-6.3 Astra au creat separat lansatorul Windows, serviciul local, panoul cu QR, clientul video și integrarea cu REC. Repere tehnice publice sunt [DJI Fly pentru RC-N1](https://support.dji.com/help/content?customId=en-us03400006727&lang=en&paperDocType=paper&re=US&spaceId=34), [Mini 2](https://www.dji.com/support/product/mini-2), [WebRTC](https://www.w3.org/TR/webrtc/) și [WHEP, draft 03](https://www.ietf.org/archive/id/draft-ietf-wish-whep-03.html). Aplicația proprietară DJI Fly rulează separat pe telefon. Versiunea instalată pe telefon se verifică la proba fizică.
+- **Programe externe pe laptop**. [MediaMTX 1.22.1](https://github.com/bluenviron/mediamtx/releases/tag/v1.22.1) pentru Windows amd64, [MIT](https://github.com/bluenviron/mediamtx/blob/v1.22.1/LICENSE), primește fluxul. [Tailscale 1.104.7](https://tailscale.com/download) asigură rețeaua privată preexistentă, cu [codul public BSD-3-Clause](https://github.com/tailscale/tailscale/blob/main/LICENSE) și condițiile serviciului separat. Codul QR este generat în memorie cu Python 3.13, [qrcode 8.2](https://pypi.org/project/qrcode/8.2/) sub licență BSD și [Pillow 12.3.0](https://pypi.org/project/pillow/12.3.0/) sub MIT-CMU. Aceste programe rămân instalate separat.
+- **Probă de integrare**. Codex a transmis local o siluetă sintetică Voost X la 1280 × 720, 30 fps, cu FFmpeg 9.0.1, a verificat semnalarea în Chrome 158 prin Playwright 1.65.2 și a verificat cu ffprobe arhiva fără sunet. Probe separate prin interfața locală și IP-ul privat al aceluiași laptop. Rezultatele acoperă transportul simulat și salvarea, fără date de antrenare suplimentare. Nu estimează recunoașterea în teren.
 
 - Proiect dezvoltat în timpul HackStage dintr-un depozit gol, începând la 12 decembrie 2026. Alex a definit gestul și scenariul. Codex cu GPT-6.3 Astra a contribuit la cod, interfață, animație, simulări, teste și documentație. Deciziile confirmate de Alex la 12 decembrie includ X-ul la nivelul capului, claritatea independentă de zoom, arhivarea noilor probe de laptop și înregistrarea probelor fără semnal pentru analiză ulterioară. Implementarea folosește API-urile native Canvas 2D, WebGL 2, MediaRecorder, Fetch și modulele standard Node.js 22.23.2. Testele suplimentare folosesc poziții, pixeli, marcaje temporale și fragmente binare sintetice create aici, fără biblioteci sau seturi de date suplimentare.
 - **Bibliotecă**. [package-lock.json](package-lock.json) fixează [MediaPipe Tasks Vision](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/0.10.22-rc.20250304) la versiunea `0.10.22-rc.20250304` și declară licența Apache-2.0. [Documentația Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/web_js) descrie estimarea posturii.
