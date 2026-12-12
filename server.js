@@ -10,6 +10,7 @@ const files=new Set(['index.html','app.js','style.css','scene.js','detector.js',
   'motion.js','motion-map.js','motion-map.css',
   'guidance.js','cadence.js','cross-review.js','hand-evidence.js','sleeve-review.js','visual-cross.js',
   'zoom.js','clarity.js','detail.js','detail-model.js','detail-worker.js','detail-weights.js','archive.js']);
+files.add('skeleton.js');
 const port=Number(process.env.PORT||8796);
 const isolated = Boolean(process.env.VOOST_X_TESTS_DIR);
 const archive = createArchive(process.env.VOOST_X_TESTS_DIR || undefined,isolated ? port : 8796);

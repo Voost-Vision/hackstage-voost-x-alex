@@ -99,6 +99,7 @@ function monitor() {
   analysisMode.value = 'auto';
   const clarity = byId('clarity'), original = byId('liveOriginal'), live = new LiveClarity();
   const trackHands = byId('trackHands'), hands = new HandOverlay(byId('handLayer'), byId('handStatus'));
+  const trackBody = byId('trackBody'), bodyLayer = byId('bodyLayer'), bodyBar = byId('bodyBar');
   trackHands.checked = true;
   clarity.value = '100';
   let compareOriginal = false;
@@ -176,10 +177,58 @@ function monitor() {
   let phase, raf, generation = 0, lastSample, lastFresh, recordTimer;
   let frameWatch, lastVideoFrame;
   let adjusting = false;
+  let body;
+
+  // An optional renderer must never block Pose or the hand worker.
+  function bodyUnavailable() {
+    body = null;
+    if (bodyLayer) {
+      bodyLayer.hidden = true;
+      bodyLayer.width = 0; // Discard even a partially painted frame if clear() failed.
+    }
+    trackBody.checked = false;
+    trackBody.disabled = true;
+    const legend = byId('bodyLegend');
+    if (legend) legend.textContent = 'Schelet indisponibil. Analiza X rămâne disponibilă.';
+  }
+  function clearBody() {
+    if (!bodyLayer || bodyLayer.hidden) return;
+    bodyLayer.hidden = true;
+    try { body?.clear(); } catch { bodyUnavailable(); }
+  }
+  if (trackBody && bodyLayer) {
+    trackBody.checked = true;
+    trackBody.onchange = clearBody;
+    video.onresize = video.onwaiting = video.onpause = video.onemptied = clearBody;
+    video.onstalled = video.onseeking = clearBody;
+    window.addEventListener('resize', clearBody);
+    import('./skeleton.js').then(({SkeletonOverlay}) => {
+      body = new SkeletonOverlay(bodyLayer);
+    }).catch(bodyUnavailable);
+  } else if (trackBody) bodyUnavailable();
+
+  function showBody(landmarks) {
+    if (!body || !trackBody.checked || compareOriginal || document.hidden || !landmarks.length) {
+      clearBody();
+      return false;
+    }
+    try {
+      if (bodyLayer.width !== canvas.width) bodyLayer.width = canvas.width;
+      if (bodyLayer.height !== canvas.height) bodyLayer.height = canvas.height;
+      bodyLayer.hidden = false;
+      body.draw(landmarks, canvas);
+      return !bodyLayer.hidden;
+    } catch {
+      bodyUnavailable();
+      return false;
+    }
+  }
+
   const framing = new Framing(previous => {
     // A held gesture must start over even when its new position looks identical.
     detector = previous ? detector.reframed(previous,framing.crop,canvas.width,canvas.height,framing.monitor) : new Detector();
     detail.clear();
+    clearBody();
     hands.clear();
     if (phase==='playing' && previous) {
       clearMotion();
@@ -209,6 +258,8 @@ function monitor() {
 
   function trackingControls() {
     byId('handBar').hidden = mode === 'demo';
+    if (bodyBar) bodyBar.hidden = mode === 'demo';
+    if (phase !== 'playing' || compareOriginal || adjusting) clearBody();
     if (!trackHands.checked || compareOriginal || adjusting) {
       secondary.reset();
       sleeves.reset();
@@ -709,7 +760,8 @@ function monitor() {
             const elapsed = performance.now() - started;
             if (run?.recording) run.analyzed(started,landmarks,result);
             observe({...result,events:sample.primary.events}, frame, time, result.visible < people);
-            hands.showPose(landmarks, canvas);
+            const bodyVisible = showBody(landmarks);
+            hands.showPose(landmarks, canvas, bodyVisible);
             if (analysis.record(elapsed)) showAnalysis();
             displayMotion(landmarks, result, frame);
           }

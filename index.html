@@ -50,11 +50,19 @@
         <div class="screen">
           <video id="video" playsinline muted></video>
           <canvas id="screen" width="960" height="540" aria-label="Monitor de verificare"></canvas>
+          <canvas id="bodyLayer" width="960" height="540" aria-hidden="true" hidden></canvas>
           <canvas id="handLayer" width="960" height="540" aria-hidden="true" hidden></canvas>
           <div id="notice" role="status" hidden></div>
         </div>
         <div id="guideBar" hidden>
           <strong id="guidance"></strong><span id="cadence"></span>
+        </div>
+        <div id="bodyBar" hidden>
+          <label><input id="trackBody" type="checkbox" checked autocomplete="off" aria-describedby="bodyLegend">Schelet</label>
+          <div id="bodyLegend" role="status">
+            <span><span class="sr-only">Turcoaz continuu, </span>Repere clare</span>
+            <span><span class="sr-only">Chihlimbar punctat, </span>Repere incerte</span>
+          </div>
         </div>
         <div id="handBar" hidden>
           <label><input id="trackHands" type="checkbox" checked autocomplete="off" aria-describedby="handStatus">Mâini live</label>

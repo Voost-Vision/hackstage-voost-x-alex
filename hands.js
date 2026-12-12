@@ -220,12 +220,12 @@ export class HandOverlay {
     } catch { this.unavailable(); }
   }
 
-  showPose(landmarks, monitor) {
+  showPose(landmarks, monitor, bodyVisible = false) {
     if (this.state !== 'live') return;
     const canvas = this.ctx.canvas;
     if (canvas.width !== monitor.width) canvas.width = monitor.width;
     if (canvas.height !== monitor.height) canvas.height = monitor.height;
-    this.arms = [...armChains(landmarks,monitor), ...upperArms(landmarks,monitor)];
+    this.arms = bodyVisible ? [] : [...armChains(landmarks,monitor), ...upperArms(landmarks,monitor)];
     this.paint();
   }
 

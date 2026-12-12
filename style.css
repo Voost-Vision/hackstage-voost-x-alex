@@ -28,8 +28,8 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 .primary:hover{background:#d6ff9d}
 #archive{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:6px 20px;margin:0 0 16px;padding:12px 18px;border:1px solid #384932;background:#141d16;border-radius:14px}
 #archive label{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;font-size:14px}
-#saveTests,#trackHands{margin:0;width:20px;height:20px;accent-color:var(--lime);flex:none}
-#saveTests:focus-visible,#trackHands:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+#saveTests,#trackHands,#trackBody{margin:0;width:20px;height:20px;accent-color:var(--lime);flex:none}
+#saveTests:focus-visible,#trackHands:focus-visible,#trackBody:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
 #saveInfo{margin:0;font-size:13px;color:#c1cdc4}
 #archiveStatus{grid-column:1/-1;overflow-wrap:anywhere;font:13px/1.6 var(--mono)}
 #archiveStatus:empty{display:none}
@@ -39,8 +39,8 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 .monitor,aside,dialog{background:var(--panel);border-radius:19px;border:1px solid var(--line);overflow:hidden}
 .monitor,aside{display:flex;flex-direction:column}
 .screen{position:relative;background:#060808;aspect-ratio:16/9;flex:auto;overflow:hidden}
-#screen,#handLayer{position:absolute;width:100%;height:100%;object-fit:contain;inset:0}
-#handLayer{pointer-events:none}
+#screen,#bodyLayer,#handLayer{position:absolute;width:100%;height:100%;object-fit:contain;inset:0}
+#bodyLayer,#handLayer{pointer-events:none;background:transparent}
 #guideBar{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;padding:10px 15px;border-bottom:1px solid var(--line);background:#16201d;color:#dcf7ed;font-size:14px;line-height:1.4}
 #guideBar[data-active="true"]{color:var(--lime)}
 #cadence{white-space:nowrap;color:#c1d5cc;font:12px var(--mono)}
@@ -48,9 +48,14 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 #possible{padding:14px;border-bottom:1px solid var(--line)}
 #possible p{font-size:13px;line-height:1.45;margin:6px 0 12px;color:#c3d0ca}
 #possible .event{width:100%;margin:6px 0}
-#handBar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 18px;background:#101615;border-bottom:1px solid var(--line)}
-#handBar label{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;font-size:14px;font-weight:600;flex:none}
-#trackHands{accent-color:#62f5d6}
+#handBar,#bodyBar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 18px;background:#101615;border-bottom:1px solid var(--line)}
+#handBar label,#bodyBar label{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer;font-size:14px;font-weight:600;flex:none}
+#trackHands,#trackBody{accent-color:#62f5d6}
+#bodyLegend{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px 14px;padding:4px 0;color:#d4dfd9;font-size:13px}
+#bodyLegend>span{display:flex;align-items:center;gap:6px}
+#bodyLegend>span::before{content:"";width:22px;border-top:3px solid #62f5d6;flex:none}
+#bodyLegend>span+span::before{border-top:3px dotted var(--amber)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #handStatus{color:#b4eddf;font-size:13px;text-align:right}
 #video{position:absolute;inset:0;width:1px;height:1px;opacity:.01;pointer-events:none}
 .overlay{display:flex;justify-content:space-between;padding:0 6px;background:#0b0d17;color:white}
@@ -180,9 +185,9 @@ form{margin-top:18px;gap:10px;justify-content:end;flex-wrap:wrap}
   .monitor,aside{border-radius:14px}
   .screen.portrait{aspect-ratio:4/5}
   #framing{padding:7px 10px 10px}
-  #handBar{padding:0 10px}
-  #handBar label{font-size:13px}
-  #handStatus{font-size:12px}
+  #handBar,#bodyBar{padding:0 10px}
+  #handBar label,#bodyBar label{font-size:13px}
+  #handStatus,#bodyLegend{font-size:12px}
   #clarityBar{padding:7px 10px}
   #liveOriginal{font-size:13px;padding:7px 10px}
   #acceleration{font-size:12px}
