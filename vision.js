@@ -43,13 +43,16 @@ async function heavyModel(automatic) {
   return bytes;
 }
 
+const laptopFocus = {numPoses:1,minPoseDetectionConfidence:.32};
+
 export async function makeCameraModel(maxPeople=4, variant='lite', create=createPose) {
+  const automatic = variant === 'auto';
   const options = {
-    runningMode:'VIDEO',numPoses:maxPeople,minPoseDetectionConfidence:.5,
+    runningMode:'VIDEO',
+    ...(automatic ? laptopFocus : {numPoses:maxPeople,minPoseDetectionConfidence:.5}),
     minPosePresenceConfidence:.5,minTrackingConfidence:.5,
   };
   let gl;
-  const automatic = variant === 'auto';
   if (automatic || variant === 'heavy') {
     // Keep Pose textures separate from the display filter and the analysis pixels.
     options.canvas = document.createElement('canvas');
@@ -86,7 +89,7 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
     }
   }
   return {
-    variant:gl ? 'heavy' : 'lite', close,
+    variant:gl ? 'heavy' : 'lite', focus:automatic, close,
     run(frame,time,monitor=frame){
       if (gl?.isContextLost()) throw Error('WebGL');
       stamp=Math.max(stamp+1,Math.round(time*1000));
@@ -97,6 +100,7 @@ export async function makeCameraModel(maxPeople=4, variant='lite', create=create
 }
 
 const labels = {auto:'Automat · laptop', lite:'Lite CPU', heavy:'Heavy GPU'};
+const focusHint = 'Prim-plan · 1 persoană. Pentru grup, alege „Heavy GPU · grup”.';
 
 export class PoseControl {
   constructor(select, status, create=createPose) {
@@ -112,11 +116,13 @@ export class PoseControl {
     if (phase === 'ready') this.warning = '';
     this.select.disabled = phase === 'loading' || Boolean(this.model);
     const label = labels[this.model?.variant ?? this.select.value];
+    const scope = this.model ? ' · '+(this.model.focus ? focusHint : 'max. 4 persoane') : '';
     const message = phase === 'loading' ? 'Pregătire · '+label
-      : phase === 'playing' && this.model ? 'Activ · '+label+(this.model.variant === 'heavy' ? ' prin MediaPipe' : '')
-      : phase === 'paused' ? 'Pauză · '+label
+      : phase === 'playing' && this.model ? 'Activ · '+label+(this.model.variant === 'heavy' ? ' prin MediaPipe' : '')+scope
+      : phase === 'paused' ? 'Pauză · '+label+scope
       : phase === 'stopped' ? 'Oprit' : phase === 'finished' ? 'Redare încheiată'
-      : this.select.value === 'heavy' ? 'Necesită WebGL 2' : 'În așteptare';
+      : this.select.value === 'heavy' ? 'Experimental · necesită WebGL 2'
+      : this.select.value === 'auto' && this.automatic ? focusHint : 'În așteptare';
     this.status.dataset.warn = String(Boolean(this.warning));
     this.status.textContent = this.warning ? message+' · '+this.warning : message;
   }

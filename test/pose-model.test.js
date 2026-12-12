@@ -7,6 +7,13 @@ const current = () => true;
 const sample = {width:640,height:360};
 const bytes = Uint8Array.of(12,34,56);
 
+function assertGroup(config) {
+  assert.equal(config.numPoses,4);
+  assert.equal(config.minPoseDetectionConfidence,.5);
+  assert.equal(config.minPosePresenceConfidence,.5);
+  assert.equal(config.minTrackingConfidence,.5);
+}
+
 function fixture(t, {http=200, renderer='Synthetic GPU', create, href='http://localhost:8796/', auto=false}={}) {
   const requests = [], options = [], stamps = [], closed = [];
   const gl = {
@@ -152,9 +159,7 @@ test('late GPU initialization cannot replace another source or trigger a stale C
   assert.equal(status.dataset.warn,'false');
 });
 
-test('lost GPU interrupts the run and selects Lite for a fresh trial without mixing trackers', async t => {
-  const {pose,gl,select,status,options,closed,chooseHeavy} = fixture(t);
-  chooseHeavy();
+async function checkLostGPU({pose,gl,select,status,options,closed}) {
   await pose.load(current);
   pose.setState('playing');
   gl.isContextLost = () => true;
@@ -170,9 +175,23 @@ test('lost GPU interrupts the run and selects Lite for a fresh trial without mix
   pose.setState('loading');
   await pose.load(current);
   pose.setState('playing');
-  assert.match(status.textContent,/Activ · Lite CPU/);
+  assert.equal(options[1].baseOptions.delegate,'CPU');
+  assertGroup(options[1]);
+  assert.match(status.textContent,/Activ · Lite CPU.*4 persoane/);
+  assert.doesNotMatch(status.textContent,/Prim-plan|1 persoană/);
   assert.equal(status.dataset.warn,'false');
   pose.close();
+}
+
+test('lost GPU interrupts the run and selects Lite for a fresh trial without mixing trackers', async t => {
+  const state = fixture(t);
+  state.chooseHeavy();
+  await checkLostGPU(state);
+});
+
+test('loss of the single-person GPU tracker requires a fresh Lite trial with four poses', async t => {
+  verified(t);
+  await checkLostGPU(laptop(t));
 });
 
 test('failed Heavy inference and disposal still leave the selector usable', async t => {
@@ -214,16 +233,16 @@ function verified(t) {
   });
 }
 
-test('the model selector offers automatic laptop mode alongside both explicit choices', () => {
+test('the model selector distinguishes automatic laptop mode from both four-person choices', () => {
   const html = readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const selector = html.match(/<select id="poseMode"[^>]*>([\s\S]*?)<\/select>/)[1];
   assert.match(selector,/<option value="auto" selected>Automat · laptop<\/option>/);
-  assert.match(selector,/<option value="lite">Lite CPU<\/option>/);
-  assert.match(selector,/<option value="heavy">Heavy GPU/);
+  assert.match(selector,/<option value="lite">Lite CPU[^<]*4 persoane/);
+  assert.match(selector,/<option value="heavy">Heavy GPU · grup[^<]*4 persoane/);
 });
 
 for (const host of ['localhost','127.0.0.1']) {
-  test('automatic mode on '+host+' verifies Heavy and warms up once before playback', async t => {
+  test('automatic mode on '+host+' verifies Heavy for one person and warms up once before playback', async t => {
     const digest = verified(t);
     const frames = [];
     const href = 'http://'+host+':8796/';
@@ -233,6 +252,7 @@ for (const host of ['localhost','127.0.0.1']) {
       return api;
     }});
     assert.equal(select.value,'auto');
+    assert.match(status.textContent,/Prim-plan · 1 persoană.*Pentru grup.*Heavy GPU · grup/);
     for (const phase of ['playing','paused','finished','ready','loading']) pose.setState(phase);
     assert.deepEqual(created,[]);
     assert.deepEqual(requests,[]);
@@ -243,16 +263,20 @@ for (const host of ['localhost','127.0.0.1']) {
     assert.equal(options.length,1);
     assert.equal(options[0].baseOptions.delegate,'GPU');
     assert.deepEqual(options[0].baseOptions.modelAssetBuffer,bytes);
-    assert.equal(options[0].numPoses,4);
+    assert.equal(options[0].numPoses,1);
+    assert.equal(options[0].minPoseDetectionConfidence,.32);
+    assert.equal(options[0].minPosePresenceConfidence,.5);
+    assert.equal(options[0].minTrackingConfidence,.5);
     assert.deepEqual(frames,[blank]);
     assert.ok(blank.width > 0 && blank.height > 0);
     assert.deepEqual(stamps,[0]);
     assert.equal(select.disabled,true);
     assert.doesNotMatch(status.textContent,/Activ/);
     pose.setState('playing');
-    assert.match(status.textContent,/Activ · Heavy GPU/);
+    assert.match(status.textContent,/Activ · Heavy GPU.*Prim-plan · 1 persoană.*Pentru grup.*Heavy GPU · grup/);
     pose.run(sample,0);
     pose.setState('paused');
+    assert.match(status.textContent,/Pauză · Heavy GPU.*1 persoană/);
     await pose.load(current);
     pose.run(sample,1);
     assert.deepEqual(stamps,[0,1,1000]);
@@ -280,9 +304,11 @@ for (const [device,href,agent] of [
     await pose.load(current);
     pose.setState('playing');
     assert.match(status.textContent,/Activ · Lite CPU/);
+    assert.doesNotMatch(status.textContent,/Prim-plan|1 persoană/);
     assert.deepEqual(created,[]);
     assert.deepEqual(requests,[]);
     assert.equal(options[0].baseOptions.delegate,'CPU');
+    assertGroup(options[0]);
     pose.close();
   });
 }
@@ -297,6 +323,7 @@ test('explicit Lite on a laptop skips the GPU and still uses the original model 
   assert.deepEqual(requests,[]);
   assert.deepEqual(stamps,[0]);
   assert.deepEqual(options[0].baseOptions,{modelAssetPath:'http://localhost:8796/pose.task',delegate:'CPU'});
+  assertGroup(options[0]);
   pose.close();
 });
 
@@ -346,6 +373,7 @@ for (const [reason,http,detail] of [
     pose.setState('playing');
     assert.equal(requests.length,1);
     assert.deepEqual(options.map(x=>x.baseOptions.delegate),['CPU']);
+    assertGroup(options[0]);
     assert.deepEqual(stamps,[]);
     assert.match(status.textContent,/Activ · Lite CPU/);
     assert.match(status.textContent,detail);
@@ -353,12 +381,16 @@ for (const [reason,http,detail] of [
   });
 }
 
-test('explicit Heavy also warms up before playback and keeps the first video stamp distinct', async t => {
-  const {pose,chooseHeavy,stamps,options} = laptop(t);
+test('explicit Heavy warms up for a group and keeps the first video stamp distinct', async t => {
+  const {pose,chooseHeavy,stamps,options,status} = laptop(t);
   chooseHeavy();
   await pose.load(current);
   assert.deepEqual(stamps,[0]);
   assert.equal(options[0].baseOptions.delegate,'GPU');
+  assertGroup(options[0]);
+  pose.setState('playing');
+  assert.match(status.textContent,/Activ · Heavy GPU.*4 persoane/);
+  assert.doesNotMatch(status.textContent,/Prim-plan|1 persoană/);
   pose.run(sample,0);
   assert.deepEqual(stamps,[0,1]);
   pose.close();
@@ -378,8 +410,10 @@ for (const failure of ['inference','context loss']) {
     await pose.load(current);
     assert.deepEqual(closed,['GPU']);
     assert.deepEqual(options.map(x=>x.baseOptions.delegate),['GPU','CPU']);
+    assertGroup(options[1]);
     pose.setState('playing');
-    assert.match(status.textContent,/Activ · Lite CPU.*(Heavy|WebGL)/);
+    assert.match(status.textContent,/Activ · Lite CPU.*4 persoane.*(Heavy|WebGL)/);
+    assert.doesNotMatch(status.textContent,/Prim-plan|1 persoană/);
     assert.deepEqual(pose.run(sample,0),{landmarks:[],people:0,poses:[]});
     pose.close();
   });
