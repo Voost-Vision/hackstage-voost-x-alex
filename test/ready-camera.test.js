@@ -131,6 +131,23 @@ test('explicit Full warms up before opening the selected camera and analyzes the
   assert.equal(diagnostics.first_frame_recording_ms,0);
 });
 
+for (const mode of ['auto','heavy']) {
+  test(mode+' records Lite after Heavy fails, even when the selector resets', async t => {
+    const {nodes,ready,reports} = await monitor(t,{gpu:false,save:true});
+    nodes.poseMode.value = mode;
+    ready.resolve();
+    await nodes.play.onclick();
+    await settle();
+    assert.match(nodes.poseStatus.textContent,/Activ · Lite CPU.*Heavy GPU.*WebGL/);
+    assert.equal(nodes.poseMode.value,mode === 'auto' ? 'auto' : 'lite');
+    const {diagnostics} = reports.at(-1);
+    assert.equal(diagnostics.pose_model,'lite-cpu');
+    assert.equal(diagnostics.fallback_from,'heavy-gpu');
+    assert.equal(diagnostics.seconds[0].frames,1);
+    assert.deepEqual(Object.keys(window.voostExport()).sort(),['duration_ms','events','source','status']);
+  });
+}
+
 test('Full failure waits for Lite before REC and journals the original choice after the selector resets', async t => {
   const {nodes,events,ready,reports} = await monitor(t,{gpu:false,save:true});
   nodes.poseMode.value = 'full';

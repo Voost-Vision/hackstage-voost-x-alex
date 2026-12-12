@@ -177,16 +177,15 @@ test('opting out freezes the existing counters and keeps marks and alerts separa
 
 for (const [selected,variant,warning,model,from] of [
   ['full','full',false,'full-gpu',null],
-  ['auto','dual',false,'dual-gpu',null],
   ['auto','heavy',false,'heavy-gpu',null],
-  ['auto','heavy',true,'heavy-gpu','dual-gpu'],
-  ['auto','full',true,'full-gpu','dual-gpu'],
-  ['auto','lite',true,'lite-cpu','dual-gpu'],
+  ['auto','heavy',true,'heavy-gpu',null],
+  ['auto','full',true,'full-gpu',null],
+  ['auto','lite',true,'lite-cpu','heavy-gpu'],
   ['full','lite',true,'lite-cpu','full-gpu'],
   ['heavy','lite',true,'lite-cpu','heavy-gpu'],
   ['lite','lite',true,'lite-cpu','heavy-gpu'],
 ]) {
-  test(`REC with ${selected} records ${model}`+(from?' after fallback from '+from:' without fallback'),async t=>{
+  test(`REC with ${selected}${warning?' and a warning':''} records ${model}`+(from?' after fallback from '+from:' without fallback'),async t=>{
     const {run,frame,report}=await fixture(t);
     run.poseModel(variant,warning,selected);
     frame(120,[]);
@@ -200,6 +199,7 @@ for (const [selected,variant,warning,model,from] of [
 
 test('unknown or contradictory variants cannot mislabel samples or prevent saving a clip',async t=>{
   const {run,frame,read,report}=await fixture(t);
+  run.poseModel('dual',false,'auto');
   for (const variant of ['future-model','constructor',undefined,'heavy']) {
     run.poseModel(variant,true,'full');
     frame(200,[]);
@@ -221,12 +221,23 @@ test('unknown or contradictory variants cannot mislabel samples or prevent savin
   assert.equal(await read('camera.webm'),'clip');
 });
 
+for (const pose_model of ['heavy-gpu','full-gpu','lite-cpu']) {
+  test('the archive preserves a historical Dual fallback to '+pose_model,async t=>{
+    const {run,frame,report}=await fixture(t);
+    Object.assign(run.report.diagnostics,{pose_model,fallback_from:'dual-gpu'});
+    frame(400,[]);
+    await run.finish('stop',true);
+    assert.deepEqual((await report()).diagnostics,run.report.diagnostics);
+  });
+}
+
 test('invalid fallback pairs cannot replace a valid Dual journal',async t=>{
   const {run,frame,report}=await fixture(t);
-  run.poseModel('dual',false,'auto');
+  run.report.diagnostics.pose_model = 'dual-gpu';
   frame(400,[]);
   await run.checkpoint();
   const before=await report();
+  assert.equal(before.diagnostics.pose_model,'dual-gpu');
   for (const [pose_model,fallback_from] of [
     ['dual-gpu','dual-gpu'],['dual-gpu','heavy-gpu'],['full-gpu','full-gpu'],
     ['full-gpu','heavy-gpu'],['heavy-gpu','full-gpu'],['lite-cpu','lite-cpu'],

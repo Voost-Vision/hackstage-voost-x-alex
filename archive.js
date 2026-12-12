@@ -2,7 +2,7 @@ const chunkSize = 2 * 1024 * 1024;
 const pendingLimit = 32 * 1024 * 1024;
 export const diagnosticLimit = 1800; // nonempty REC seconds, independent of clip length
 const poseLabels = new Map([
-  ['lite','lite-cpu'], ['heavy','heavy-gpu'], ['full','full-gpu'], ['dual','dual-gpu'],
+  ['lite','lite-cpu'], ['heavy','heavy-gpu'], ['full','full-gpu'],
 ]);
 const stamp = () => new Date().toISOString();
 const reasons = {
@@ -236,17 +236,14 @@ export class ArchiveRun {
     if (!this.recorder) return null;
     return this.report.recording_duration_ms ?? Math.round(performance.now()-this.recordStart);
   }
-  poseModel(variant,fallback,selected) {
+  poseModel(variant,warning,selected) {
     const data = this.report.diagnostics;
     if (!this.recording || !data || data.pose_model) return;
-    // The loaded variant identifies the model. Auto requests Heavy + Full on GPU.
     const model = poseLabels.get(variant);
     if (!model || (selected==='full' && variant==='heavy')) return;
     data.pose_model = model;
-    if (!fallback || variant==='dual') return;
-    if (selected==='auto') data.fallback_from = 'dual-gpu';
-    // The original Heavy control resets the selector to Lite after a failed load.
-    else if (variant==='lite') data.fallback_from = selected==='full' ? 'full-gpu' : 'heavy-gpu';
+    // Auto tries Heavy. A failed explicit Heavy load resets the selector to Lite.
+    if (warning && variant==='lite') data.fallback_from = selected==='full' ? 'full-gpu' : 'heavy-gpu';
   }
   analyzed(started,landmarks,{active,visible}) {
     if (!this.recording) return;
