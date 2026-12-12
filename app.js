@@ -99,25 +99,253 @@ const tips = {
   video: ['Fișier de pe dispozitiv', 'Apasă „Pornește” pentru redare la viteză normală. Verifică dacă se văd ambele brațe de la umeri până la încheieturi.'],
 };
 
+// Optional image-only review. It has no reference to the session, archive or Pose.
+function pixelMonitor(byId) {
+  const bar = byId('pixelBar'), enabled = byId('pixelEnabled'), status = byId('pixelStatus');
+  const cards = byId('pixelCards'), dialog = byId('pixelDialog'), photo = byId('pixelPhoto');
+  const zoomPhoto = byId('pixelZoomPhoto'), zoomDetail = byId('pixelZoomDetail');
+  const windowMs = 600;
+  let verifier;
+  const retained = new Map(), limit = 4, lifetime = 60_000;
+  let analyzer, revision = 0, lastTime, showing;
+  enabled.checked = false;
+
+  function clearPhoto() {
+    showing = null;
+    photo.width = 0;
+    zoomPhoto.width = 0;
+    zoomPhoto.hidden = true;
+    zoomDetail.textContent = '';
+    byId('pixelDetail').textContent = '';
+  }
+  dialog.onclose = () => { if (!dialog.open) clearPhoto(); };
+  function forget(event) {
+    const item = retained.get(event);
+    if (!item) return;
+    clearTimeout(item.expiry);
+    clearTimeout(item.deadline);
+    retained.delete(event);
+    if (showing === item) {
+      if (dialog.open) dialog.close();
+      clearPhoto();
+    }
+    item.thumb.width = item.crop.width = 0;
+    item.card.onclick = null;
+    item.card.remove();
+  }
+  function clearCards() {
+    for (const event of retained.keys()) forget(event);
+  }
+  window.addEventListener('pagehide', () => { clearCards(); reset(); });
+
+  function stamp(ms) {
+    const time = Math.round(ms);
+    return clock(time) + ',' + String(time % 1000).padStart(3,'0');
+  }
+  function showZoom({crop,verdict,detail}) {
+    zoomDetail.textContent = verdict.textContent + ' · ' + detail.textContent;
+    zoomPhoto.hidden = crop.hidden;
+    zoomPhoto.width = crop.hidden ? 0 : crop.width;
+    if (!crop.hidden) {
+      zoomPhoto.height = crop.height;
+      zoomPhoto.getContext('2d').drawImage(crop, 0, 0);
+    }
+  }
+  function finishZoom(item, result, reason = 'Fără cadru nou') {
+    if (!item.pending) return;
+    const {crop,card,verdict,detail} = item;
+    let confirmed = false;
+    if (result?.image) {
+      const {image,score,ms} = result;
+      const pixels = typeof ImageData === 'undefined' || image instanceof ImageData
+        ? image : new ImageData(image.data, image.width, image.height);
+      crop.width = pixels.width;
+      crop.height = pixels.height;
+      crop.getContext('2d').putImageData(pixels, 0, 0);
+      crop.hidden = false;
+      const valid = Number.isInteger(score) && score >= 0 && score <= 100;
+      confirmed = valid && score > 65 && result.confirmed === true;
+      detail.textContent = 'Zoom ' + (valid ? score + '/100' : 'fără scor') + ' · ' + stamp(ms);
+    } else detail.textContent = reason;
+    clearTimeout(item.deadline);
+    item.pending = false;
+    card.dataset.confirmed = String(confirmed);
+    verdict.textContent = confirmed ? 'Confirmat vizual' : 'Neconfirmat';
+    if (showing === item) showZoom(item);
+  }
+  function stopZoom(reason) {
+    for (const item of retained.values()) finishZoom(item, null, reason);
+    try { verifier?.reset(); } catch { verifier = null; }
+  }
+  async function loadZoom() {
+    const {PixelZoom} = await import('./pixel-zoom.js');
+    const zoom = new PixelZoom();
+    return {
+      reset: () => zoom.reset(),
+      sample(frame, ms, events) {
+        for (const result of zoom.observe(frame, ms, events)) {
+          const item = retained.get(result.event);
+          if (!item?.pending) continue;
+          // A crop may come from an earlier sample, but never from the trigger itself.
+          if (result.image && !(result.ms > item.ms && result.ms <= ms && result.ms - item.ms <= windowMs)) continue;
+          finishZoom(item,result);
+        }
+        for (const item of retained.values()) {
+          if (ms - item.ms > windowMs) finishZoom(item);
+        }
+      },
+    };
+  }
+  function showCard(source, frame, ms, event) {
+    if (retained.has(event)) return;
+    const {points,score} = event;
+    if (!Number.isInteger(score) || score <= 65 || score > 100) return;
+    if (!Array.isArray(points) || points.length !== 4 ||
+        !points.every(p => Number.isFinite(p?.[0]) && Number.isFinite(p?.[1]))) return;
+    const card = document.createElement('button'), thumb = document.createElement('canvas');
+    const title = document.createElement('span'), info = document.createElement('small');
+    const scale = Math.min(1, 256 / Math.max(frame.width, frame.height));
+    thumb.width = Math.max(1, Math.round(frame.width * scale));
+    thumb.height = Math.max(1, Math.round(frame.height * scale));
+    const ctx = thumb.getContext('2d');
+    ctx.drawImage(source, 0, 0, thumb.width, thumb.height);
+    const xs = points.map(p => p[0] * scale), ys = points.map(p => p[1] * scale);
+    const x = Math.max(2, Math.min(...xs) - 5), y = Math.max(2, Math.min(...ys) - 5);
+    const w = Math.min(thumb.width - 2, Math.max(...xs) + 5) - x;
+    const h = Math.min(thumb.height - 2, Math.max(...ys) + 5) - y;
+    if (w <= 0 || h <= 0) return;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ffdb69';
+    ctx.shadowColor = '#101412';
+    ctx.shadowBlur = 3;
+    ctx.strokeRect(x, y, w, h);
+    info.textContent = 'Inițial ' + score + '/100 · ' + stamp(ms);
+    title.textContent = 'Alertă vizuală de verificat';
+    title.append(info, 'Vezi originalul →');
+    const crop = document.createElement('canvas'), label = document.createElement('span');
+    const verdict = document.createElement('span'), detail = document.createElement('small');
+    crop.hidden = true;
+    thumb.setAttribute('aria-label','Cadru larg cu zona marcată');
+    crop.setAttribute('aria-label','Zoom digital pe un cadru nou');
+    verdict.textContent = 'Se verifică…';
+    detail.textContent = 'Zoom digital · 600 ms';
+    label.setAttribute('aria-live','polite');
+    label.append(verdict,detail);
+    card.type = 'button';
+    card.setAttribute('aria-haspopup','dialog');
+    card.append(thumb, title, crop, label);
+    const item = {card,thumb,crop,verdict,detail,ms,pending:true};
+    const expires = performance.now() + lifetime;
+    card.onclick = () => {
+      if (performance.now() >= expires) return forget(event);
+      showing = item;
+      byId('pixelDetail').textContent = info.textContent;
+      photo.width = frame.width;
+      photo.height = frame.height;
+      photo.getContext('2d').putImageData(frame, 0, 0);
+      showZoom(item);
+      dialog.showModal();
+    };
+    if (retained.size === limit) forget(retained.keys().next().value);
+    retained.set(event,item);
+    item.expiry = setTimeout(() => forget(event), lifetime);
+    if (verifier) item.deadline = setTimeout(() => finishZoom(item), windowMs);
+    else finishZoom(item, null, 'Zoom indisponibil');
+    cards.prepend(card);
+  }
+
+  function unavailable() {
+    clearCards();
+    stopZoom();
+    verifier = null;
+    analyzer = null;
+    enabled.checked = false;
+    status.textContent = 'Mod indisponibil · analiza X continuă';
+  }
+  function reset() {
+    lastTime = undefined;
+    stopZoom('Verificare întreruptă');
+    try { analyzer?.reset(); } catch { unavailable(); }
+  }
+  function disable() {
+    revision++;
+    clearCards();
+    reset();
+    verifier = null;
+    analyzer = null;
+    enabled.checked = false;
+    status.textContent = 'Oprit';
+  }
+  enabled.onchange = async () => {
+    if (!enabled.checked || bar.hidden) return disable();
+    const request = ++revision;
+    status.textContent = 'Se încarcă…';
+    try {
+      const app = new URL(import.meta.url);
+      const local = app.protocol === 'file:' ? !app.hostname
+        : ['http:','https:'].includes(app.protocol) && ['localhost','127.0.0.1','[::1]'].includes(app.hostname);
+      if (!local || app.origin !== location.origin) return unavailable();
+      const [{PixelAlert},optionalZoom] = await Promise.all([
+        import('./pixel-alert.js'), loadZoom().catch(() => null),
+      ]);
+      if (request !== revision) return;
+      verifier = optionalZoom;
+      analyzer = new PixelAlert();
+      status.textContent = verifier ? 'Activ' : 'Activ · zoom indisponibil';
+    } catch { if (request === revision) unavailable(); }
+  };
+  function source(visible, changed) {
+    bar.hidden = !visible;
+    if (!visible || changed) disable();
+    else {
+      clearCards();
+      reset();
+    }
+  }
+  function sample(raw, ms, afterGap) {
+    if (!analyzer || !enabled.checked || bar.hidden) return;
+    if (!afterGap && ms === lastTime) return;
+    if (afterGap || (lastTime !== undefined && (ms <= lastTime || ms - lastTime > 900))) reset();
+    if (!analyzer) return;
+    lastTime = ms;
+    try {
+      const frame = raw.getImageData(0, 0, raw.canvas.width, raw.canvas.height);
+      const {events} = analyzer.observe(frame, ms);
+      for (const event of events) showCard(raw.canvas, frame, ms, event);
+      try { verifier?.sample(frame, ms, events); } catch {
+        stopZoom('Zoom indisponibil');
+        verifier = null;
+        status.textContent = 'Activ · zoom indisponibil';
+      }
+    } catch { unavailable(); }
+  }
+  return {source, reset, sample};
+}
+
 function monitor() {
   const drone = location.origin === 'http://127.0.0.1:8797' &&
     (document.documentElement?.dataset?.drone === '1' || document.body?.dataset?.drone === '1');
+  const rapid = !drone && isLaptop(location.origin) && new URLSearchParams(location.search).get('rapid') === '1';
   const labels = {demo:'Simulare', camera:drone ? 'DJI MINI 2' : 'Cameră', video:'Video local'};
   const byId = id => document.getElementById(id);
   const canvas = byId('screen'), context = canvas.getContext('2d');
   const sourceFrame = document.createElement('canvas');
   const raw = sourceFrame.getContext('2d', {willReadFrequently:true});
   const analysis = new AnalysisResolution(), analysisMode = byId('analysisMode');
-  const pose = new PoseControl(byId('poseMode'), byId('poseStatus'));
+  const pose = rapid ? null : new PoseControl(byId('poseMode'), byId('poseStatus'));
   const input = document.createElement('canvas').getContext('2d');
   analysisMode.value = 'auto';
   const clarity = byId('clarity'), original = byId('liveOriginal'), live = new LiveClarity();
-  const trackHands = byId('trackHands'), hands = new HandOverlay(byId('handLayer'), byId('handStatus'));
+  const trackHands = byId('trackHands'), hands = rapid ? null : new HandOverlay(byId('handLayer'), byId('handStatus'));
   const trackBody = byId('trackBody'), bodyLayer = byId('bodyLayer'), bodyBar = byId('bodyBar');
-  trackHands.checked = true;
+  trackHands.checked = !rapid;
   clarity.value = '100';
   let compareOriginal = false;
   const video = byId('video'), progress = document.querySelector('progress');
+  const pixelsX = pixelMonitor(byId);
+  for (const event of ['pause','waiting','stalled','seeking','emptied','resize']) {
+    video.addEventListener?.(event, resetPixels);
+  }
   const play = byId('play'), stop = byId('stop'), device = byId('device');
   const transport = byId('transport'), recording = byId('recording'), markX = byId('markX');
   const recordTime = byId('recordTime'), markFeedback = byId('markFeedback');
@@ -141,7 +369,7 @@ function monitor() {
   };
   const motionEnabled = byId('motionEnabled'), motionHost = byId('motionMap');
   let motionFocus, motionMap;
-  motionEnabled.checked = true;
+  motionEnabled.checked = !rapid;
 
   // The optional display can fail to load or draw without stopping the monitor.
   function motionUnavailable() {
@@ -151,7 +379,7 @@ function monitor() {
     motionHost.replaceChildren();
     byId('motionError').textContent = 'Hartă indisponibilă. Analiza X rămâne disponibilă.';
   }
-  Promise.all([import('./motion.js'), import('./motion-map.js')]).then(([{MotionFocus}, {MotionMap}]) => {
+  if (!rapid) Promise.all([import('./motion.js'), import('./motion-map.js')]).then(([{MotionFocus}, {MotionMap}]) => {
     motionFocus = new MotionFocus();
     motionMap = new MotionMap(motionHost);
   }).catch(motionUnavailable);
@@ -176,6 +404,7 @@ function monitor() {
   }
 
   function clearFeedback() {
+    resetPixels();
     clearMotion();
     cadence.reset();
     episodes.reset();
@@ -207,6 +436,32 @@ function monitor() {
   let adjusting = false;
   let body;
 
+  // The optional analyzer unchecks itself on failure. In this mode there
+  // is no second detector, so its usual fallback message would be wrong.
+  const pixelEnabled = byId('pixelEnabled'), pixelStatus = byId('pixelStatus');
+  let pixelRequest, requestedPixels = false;
+  function rapidStatus(sampled = false) {
+    if (!rapid || !isLocalSource()) return;
+    const off = !pixelEnabled.checked;
+    const status = off ? (requestedPixels ? 'Indisponibil' : 'Oprit')
+      : pixelRequest ? 'Se încarcă…' : phase !== 'playing' ? 'Pregătit'
+      : sampled ? 'Activ' : 'Se așteaptă imaginea';
+    if (pixelStatus.textContent !== status) pixelStatus.textContent = status;
+    const info = byId('poseStatus');
+    const message = off ? 'Mod rapid · analiza X este oprită. Bifează „X rapid din imagine” pentru a reîncerca.'
+      : 'Mod rapid · X doar din imagine, fără schelet sau urmărirea mâinilor.';
+    if (info.textContent !== message) info.textContent = message;
+    info.dataset.warn = String(off);
+    if (phase === 'playing') {
+      if (off) indicate('Analiză oprită', 'Doar imagine · X rapid ' + status.toLowerCase(), true);
+      else indicate('X rapid', pixelRequest || !sampled ? status : 'Verifică manual potrivirile');
+    }
+  }
+  function resetPixels() {
+    pixelsX.reset();
+    rapidStatus();
+  }
+
   // An optional renderer must never block Pose or the hand worker.
   function bodyUnavailable() {
     body = null;
@@ -224,7 +479,25 @@ function monitor() {
     bodyLayer.hidden = true;
     try { body?.clear(); } catch { bodyUnavailable(); }
   }
-  if (trackBody && bodyLayer) {
+  if (rapid) {
+    byId('poseMode').disabled = true;
+    for (const box of [trackBody, trackHands, motionEnabled, byId('torsoFrame'), byId('duoFrame')]) {
+      if (box) {
+        box.checked = false;
+        box.disabled = true;
+      }
+    }
+    const change = pixelEnabled.onchange;
+    pixelEnabled.onchange = async () => {
+      requestedPixels = pixelEnabled.checked;
+      const request = pixelRequest = change();
+      rapidStatus();
+      await request;
+      if (request !== pixelRequest) return;
+      pixelRequest = null;
+      rapidStatus();
+    };
+  } else if (trackBody && bodyLayer) {
     trackBody.checked = true;
     trackBody.onchange = clearBody;
     video.onresize = video.onwaiting = video.onpause = video.onemptied = clearBody;
@@ -257,6 +530,7 @@ function monitor() {
   }
 
   function resetDetector(previous) {
+    if (rapid && isLocalSource()) return;
     // A held gesture must start over even when its new position looks identical.
     detector = previous ? detector.reframed(previous,framing.crop,canvas.width,canvas.height,framing.monitor) : new Detector();
     detector.sticky = isLocalSource();
@@ -266,8 +540,9 @@ function monitor() {
     resetDetector(previous);
     detail.clear();
     clearBody();
-    hands.clear();
+    hands?.clear();
     if (phase==='playing' && previous) {
+      pixelsX.reset();
       clearMotion();
       secondary.reset();
       sleeves.reset();
@@ -294,8 +569,9 @@ function monitor() {
   video.playsInline = true;
 
   function trackingControls() {
-    byId('handBar').hidden = mode === 'demo';
-    if (bodyBar) bodyBar.hidden = mode === 'demo';
+    byId('handBar').hidden = rapid || mode === 'demo';
+    if (bodyBar) bodyBar.hidden = rapid || mode === 'demo';
+    if (rapid) return;
     if (phase !== 'playing' || compareOriginal || adjusting) clearBody();
     if (!trackHands.checked || compareOriginal || adjusting) {
       secondary.reset();
@@ -434,7 +710,7 @@ function monitor() {
     trackingControls();
     original.setAttribute('aria-pressed', String(showOriginal));
     byId('strength').textContent = clarity.value;
-    if (mode === 'demo' || !framingBar.hidden) displayFrame();
+    if (mode === 'demo' || framing.width) displayFrame();
     run?.setting(configuration());
   }
   clarity.oninput = () => changeClarity(false);
@@ -446,6 +722,7 @@ function monitor() {
     const crop = framing.crop;
     drawVideoFrame(sourceFrame, raw, video, crop, framing.individual);
     displayFrame();
+    if (rapid) return; // Stay at 1× and keep the whole image in view.
     drawOverview(overview, video, crop);
     if (framingBar.hidden) {
       framingBar.hidden = false;
@@ -506,6 +783,7 @@ function monitor() {
     if (adjusting || !cameraZoom(track)) return;
     const token = generation, requested = deviceZoom.valueAsNumber;
     adjusting = deviceZoom.disabled = true;
+    pixelsX.reset();
     clearMotion();
     trackingControls();
     byId('cameraFactor').textContent = '…';
@@ -562,8 +840,9 @@ function monitor() {
 
   function controls(next) {
     phase = next;
-    pose.setState(phase);
+    pose?.setState(phase);
     if (phase!=='playing') clearFeedback();
+    else rapidStatus();
     trackingControls();
     const camera = mode === 'camera', running = phase === 'playing', busy = phase === 'loading';
     play.hidden = camera && (running || busy);
@@ -841,8 +1120,12 @@ function monitor() {
           const seconds = mode === 'video' ? current.mediaTime : time / 1000;
           const frame = mode === 'video' ? Math.round(seconds * 1000) : time;
           renderVideo();
-          if (!adjusting) {
+          if (rapid) {
+            pixelsX.sample(raw, current.mediaTime * 1000, afterGap);
+            rapidStatus(true);
+          } else if (!adjusting) {
             const localSource = isLocalSource();
+            if (localSource) pixelsX.sample(raw, current.mediaTime * 1000, afterGap);
             const foreground = localSource && pose.model.focus === true;
             const duo = localSource && pose.model.duo === true;
             const sample = {frame,foreground};
@@ -895,7 +1178,7 @@ function monitor() {
               run.checkpoint();
             }
           }
-          if (!framingBar.hidden) {
+          if (framing.width) {
             run?.error('Imagine întreruptă');
             clearFraming();
           }
@@ -921,7 +1204,7 @@ function monitor() {
       for (const track of video.srcObject.getTracks()) track.stop();
       video.srcObject = null;
     }
-    pose.close();
+    pose?.close();
   }
 
   function reset(source, file, reason='source-change') {
@@ -939,8 +1222,15 @@ function monitor() {
       URL.revokeObjectURL(url);
       url = null;
     }
+    const changed = mode !== source;
     mode = source;
-    byId('motionPanel').hidden = byId('poseBar').hidden = byId('analysisBar').hidden = mode === 'demo';
+    pixelsX.source(isLocalSource(), changed);
+    if (rapid && changed && isLocalSource()) {
+      pixelEnabled.checked = true;
+      pixelEnabled.onchange();
+    }
+    byId('poseBar').hidden = mode === 'demo';
+    byId('motionPanel').hidden = byId('analysisBar').hidden = rapid || mode === 'demo';
     // Keep recording actions above the preview and in keyboard order on laptop.
     if (local) {
       transport.classList.toggle('camera-tools',mode==='camera');
@@ -1143,7 +1433,7 @@ function monitor() {
           return;
         }
         const selected = device.value;
-        const requestedPose = pose.select.value;
+        const requestedPose = pose?.select.value;
         const specific = !['user','environment'].includes(selected);
         const unavailable = specific
           ? 'Camera selectată nu este disponibilă. Reconecteaz-o sau alege altă cameră.'
@@ -1155,7 +1445,7 @@ function monitor() {
         let pendingStream;
         try {
           // Finish GPU warm-up or the Lite fallback before REC. Phones still request access on click.
-          if (pose.automatic && (requestedPose === 'auto' || requestedPose === 'full') && !pose.model) {
+          if (pose?.automatic && (requestedPose === 'auto' || requestedPose === 'full') && !pose.model) {
             await preparePose('Se pregătește analiza X înainte de pornirea camerei…');
             if (!current() || !pose.model) return;
           }
@@ -1187,7 +1477,7 @@ function monitor() {
           pendingStream?.getTracks().forEach(track => track.stop());
         }
       }
-      if (!pose.model) {
+      if (pose && !pose.model) {
         await preparePose('Se încarcă modelul local…');
         if (!current() || !pose.model) return;
       }
@@ -1259,7 +1549,7 @@ function monitor() {
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); });
   window.addEventListener('pagehide', () => { suspend(); finishArchive('pagehide'); });
-  reset(drone ? 'camera' : 'demo');
+  reset(drone || rapid ? 'camera' : 'demo');
   if (drone) {
     buttons.camera.append(' · DJI MINI 2');
     import('./drone-panel.js').then(({mountDronePanel}) => mountDronePanel()).catch(() => {

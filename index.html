@@ -52,6 +52,11 @@
           </label>
           <span id="poseStatus" role="status"></span>
         </div>
+        <div id="pixelBar" hidden>
+          <label><input id="pixelEnabled" type="checkbox" autocomplete="off" aria-describedby="pixelInfo pixelStatus" aria-controls="pixelCards">X rapid din imagine · Experimental</label>
+          <span id="pixelStatus" role="status">Oprit</span>
+          <p id="pixelInfo">Peste 65/100, verificăm forma X prin zoom digital pe un cadru nou în cel mult 600 ms. Cadrul larg rămâne activ și fără schelet. Verifică manual ultimele 4 alerte, păstrate doar în memorie, maximum un minut.</p>
+        </div>
         <div class="overlay">
           <span id="source">SCENA NORD · SIMULARE</span>
           <div role="status">
@@ -66,6 +71,7 @@
           <canvas id="handLayer" width="960" height="540" aria-hidden="true" hidden></canvas>
           <div id="notice" role="status" hidden></div>
         </div>
+        <div id="pixelCards" role="region" aria-label="Alerte vizuale de verificat" aria-live="polite" aria-relevant="additions"></div>
         <div id="guideBar" hidden>
           <strong id="guidance"></strong><span id="cadence"></span>
         </div>
@@ -180,6 +186,23 @@
     </div>
     <footer>VOOST VISION &nbsp; / &nbsp; HACKSTAGE 2026 <span>Prototip · Fără identificare sau intervenții automate</span></footer>
   </main>
+  <dialog id="pixelDialog" aria-labelledby="pixelTitle" aria-describedby="pixelDetail">
+    <div class="side-head">
+      <h2 id="pixelTitle">Alertă vizuală de verificat</h2>
+      <form method="dialog"><button>Închide</button></form>
+    </div>
+    <div class="pixel-pair">
+      <div>
+        <p id="pixelDetail"></p>
+        <canvas id="pixelPhoto" aria-label="Cadru larg inițial, fără marcaje sau filtru"></canvas>
+      </div>
+      <div>
+        <p id="pixelZoomDetail" role="status"></p>
+        <canvas id="pixelZoomPhoto" aria-label="Zoom digital pe partea superioară a persoanei într-un cadru nou" hidden></canvas>
+      </div>
+    </div>
+    <p>„Confirmat vizual” înseamnă că și în zoom forma X a depășit 65/100. Verifică dacă antebrațele aparțin aceleiași persoane și dacă gestul durează cel puțin 1,2 s.</p>
+  </dialog>
   <dialog id="review" aria-labelledby="reviewTitle">
     <h2 id="reviewTitle">Verifică semnalul</h2>
     <div id="frame"></div>
