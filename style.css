@@ -58,8 +58,8 @@ nav button[aria-pressed=true]{background:#29342b;color:var(--lime);border-color:
 #clarityBar{padding:8px 18px;border-bottom:1px solid var(--line)}
 #acceleration{font-size:13px;margin:2px 0 0}
 #liveOriginal[aria-pressed=true]{color:var(--lime);background:#29342b;border-color:#47613f}
-.zoom-row,.overview-row,.detail-row,.compare-switch{display:flex;align-items:center;gap:12px}
-.zoom-row label{font-size:14px;font-weight:600}
+.zoom-row,.overview-row,#analysisBar,.compare-switch{display:flex;align-items:center;gap:12px}
+.zoom-row label,#analysisBar label{font-size:14px;font-weight:600}
 .zoom-row output{font:15px var(--mono);color:var(--lime);display:inline-block;min-width:5ch}
 input[type=range]{accent-color:var(--lime);height:44px;min-width:0;flex:1;margin:0;cursor:pointer}
 .overview-row{margin:8px 0 12px}
@@ -67,8 +67,12 @@ input[type=range]{accent-color:var(--lime);height:44px;min-width:0;flex:1;margin
 #scope{font-size:14px;color:var(--lime)}
 #scope[data-crop=true]{color:var(--amber)}
 #zoomHint{font-size:13px;margin:2px 0 0}
-.detail-row{justify-content:space-between}
-#resolution,#processing{font:13px/1.5 var(--mono);color:#bfcdc8}
+#analysisBar{flex-wrap:wrap;padding:9px 18px;border-bottom:1px solid var(--line)}
+#analysisBar div{margin-left:auto;text-align:right}
+#analysisBar span{display:block}
+#analysisBar span,#processing{font:13px/1.5 var(--mono);color:#bfcdc8}
+#analysisBar #analysisResolution{color:var(--lime)}
+#enhance{margin-top:8px}
 #enhance,#enhanceSignal{color:var(--lime);background:#202d23;border-color:#3a4b39}
 #enhance:hover,#enhanceSignal:hover{background:#293b2e}
 .controls{gap:14px;padding:14px 18px}
@@ -168,12 +172,17 @@ form{margin-top:18px;gap:10px;justify-content:end;flex-wrap:wrap}
   #clarityBar{padding:7px 10px}
   #liveOriginal{font-size:13px;padding:7px 10px}
   #acceleration{font-size:12px}
-  .zoom-row,.overview-row,.detail-row{gap:9px}
+  .zoom-row,.overview-row,#analysisBar{gap:9px}
+  #analysisBar{padding:7px 10px}
+  #analysisBar label,#analysisBar select{font-size:13px}
+  #analysisBar select{flex:auto;min-width:0}
+  #analysisBar div{flex-basis:100%;margin:0;text-align:left}
+  #analysisBar div:has(#resolution:empty){display:none}
   .zoom-row label,#framing button,#scope{font-size:13px}
   .zoom-row output{font-size:13px}
   #framing button{padding:7px 10px;flex:none}
   #overview{height:88px}
-  #resolution,#zoomHint{font-size:12px}
+  #analysisBar span,#zoomHint{font-size:12px}
   #compare{padding:12px}
   #compareTitle{font-size:16px}
   #compare .side-head button{padding:6px 10px}

@@ -2,7 +2,7 @@ import { drawScene } from './scene.js';
 import { Detector, holdSeconds } from './detector.js';
 import { makeCameraModel } from './vision.js';
 import { HandOverlay } from './hands.js';
-import { Framing, pointInImage, drawVideoFrame, drawOverview, cameraZoom } from './zoom.js';
+import { Framing, AnalysisResolution, analysisFrame, pointInImage, drawVideoFrame, drawOverview, cameraZoom } from './zoom.js';
 import { captureDetail, signalRegion, DetailPanel } from './detail.js';
 import { LiveClarity } from './clarity.js';
 import { ArchiveRun, isLaptop } from './archive.js';
@@ -89,6 +89,9 @@ function monitor() {
   const canvas = byId('screen'), context = canvas.getContext('2d');
   const sourceFrame = document.createElement('canvas');
   const raw = sourceFrame.getContext('2d', {willReadFrequently:true});
+  const analysis = new AnalysisResolution(), analysisMode = byId('analysisMode');
+  const input = document.createElement('canvas').getContext('2d');
+  analysisMode.value = 'auto';
   const clarity = byId('clarity'), original = byId('liveOriginal'), live = new LiveClarity();
   const trackHands = byId('trackHands'), hands = new HandOverlay(byId('handLayer'), byId('handStatus'));
   trackHands.checked = true;
@@ -115,9 +118,8 @@ function monitor() {
     detector = new Detector();
     detail.clear();
     hands.clear();
+    resetAnalysis();
     if (!framing.width) return;
-    run?.setting(configuration());
-    const {w, h} = framing.crop;
     const cropped = framing.zoom > 1;
     zoom.value = framing.zoom;
     byId('factor').textContent = factorLabel(framing.zoom);
@@ -126,7 +128,6 @@ function monitor() {
     byId('zoomHint').textContent = cropped
       ? 'Exteriorul nu este monitorizat. Atinge imaginea sau miniatura pentru a muta zona.'
       : 'Atinge imaginea pentru 3×. Mută zona din miniatură.';
-    byId('resolution').textContent = w + ' × ' + h + ' px din sursă';
     byId('resetZoom').disabled = !cropped;
     if (phase === 'playing') indicate('Încadrare nouă', 'Cronometrarea gestului reîncepe');
   });
@@ -142,9 +143,29 @@ function monitor() {
   }
   trackHands.onchange = trackingControls;
 
+  function showAnalysis() {
+    const {width, height} = analysis.size;
+    byId('analysisResolution').textContent = 'Analiză X · ' + width + ' × ' + height + ' px';
+    run?.setting(configuration());
+  }
+
+  function resetAnalysis() {
+    const crop = framing.width ? framing.crop : null;
+    analysis.reset(crop, analysisMode.value);
+    if (!crop) {
+      byId('resolution').textContent = byId('analysisResolution').textContent = '';
+      return;
+    }
+    byId('resolution').textContent = (framing.zoom > 1 ? 'Decupaj' : 'Sursă') + ' · ' + crop.w + ' × ' + crop.h + ' px';
+    showAnalysis();
+  }
+  // Changing only the input size preserves the current hold and its latch.
+  analysisMode.onchange = resetAnalysis;
+
   function configuration() {
     return {at_ms:session.elapsed(),hold_ms:holdSeconds*1000,zoom:framing.zoom,
       camera_zoom:cameraZoom(video.srcObject?.getVideoTracks()[0])?.value ?? null,
+      ...(mode === 'demo' ? {} : analysis.settings),
       crop:framing.width ? framing.crop : null,source_width:framing.width || (mode==='demo'?960:null),
       source_height:framing.height || (mode==='demo'?540:null),clarity:clarity.valueAsNumber,original:compareOriginal};
   }
@@ -224,6 +245,7 @@ function monitor() {
 
   function clearFraming() {
     framing.resize(0, 0);
+    input.canvas.width = 0;
     framingBar.hidden = true;
     overview.getContext('2d').clearRect(0, 0, overview.width, overview.height);
     canvas.removeAttribute('role');
@@ -332,7 +354,7 @@ function monitor() {
     detector = new Detector();
     detail.clear();
     showCameraZoom(track);
-    run?.setting(configuration());
+    resetAnalysis();
     const confirmed = cameraZoom(track)?.value;
     if (confirmed === undefined || Math.abs(confirmed - requested) > .001) {
       run?.error('Zoom cameră neconfirmat');
@@ -515,10 +537,14 @@ function monitor() {
           renderVideo();
           if (!adjusting) {
             hands.sample(raw);
-            const {poses, people, landmarks} = model.run(sourceFrame, frame / 1000);
+            const started = performance.now();
+            const pixels = analysisFrame(video, analysis.crop, analysis.size, input);
+            const {poses, people, landmarks} = model.run(pixels, frame / 1000, canvas);
             const result = detector.observe(poses, frame / 1000);
+            const elapsed = performance.now() - started;
             observe(result, frame, time, result.visible < people);
             hands.showPose(landmarks, canvas);
+            if (analysis.record(elapsed)) showAnalysis();
           }
           updateTime(frame);
         } else if (time - lastFresh > 900) {
@@ -565,6 +591,7 @@ function monitor() {
       url = null;
     }
     mode = source;
+    byId('analysisBar').hidden = mode === 'demo';
     // Keep recording actions above the preview and in keyboard order on laptop.
     if (local) {
       transport.classList.toggle('camera-tools',mode==='camera');

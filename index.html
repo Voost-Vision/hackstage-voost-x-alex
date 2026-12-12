@@ -54,6 +54,17 @@
           </div>
           <p id="acceleration" role="status"></p>
         </div>
+        <div id="analysisBar" hidden>
+          <label for="analysisMode">Mod de analiză</label>
+          <select id="analysisMode" autocomplete="off" aria-describedby="analysisResolution">
+            <option value="auto" selected>Automată</option>
+            <option value="native">Sursă · max. 4K</option>
+          </select>
+          <div role="status">
+            <span id="resolution"></span>
+            <span id="analysisResolution"></span>
+          </div>
+        </div>
         <div id="framing" hidden>
           <div class="zoom-row">
             <label for="zoom">Zoom digital <output id="factor" for="zoom">1×</output></label>
@@ -65,15 +76,12 @@
             <div>
               <strong id="scope" role="status"></strong>
               <p id="zoomHint">Atinge imaginea pentru 3×. Mută zona din miniatură.</p>
+              <button id="enhance">Clarifică zona AI 2×</button>
             </div>
           </div>
           <div class="zoom-row" id="cameraZoomRow" hidden>
             <label for="cameraZoom">Zoom cameră <output id="cameraFactor" for="cameraZoom"></output></label>
             <input type="range" id="cameraZoom">
-          </div>
-          <div class="detail-row">
-            <span id="resolution"></span>
-            <button id="enhance">Clarifică zona AI 2×</button>
           </div>
         </div>
         <div id="transport">

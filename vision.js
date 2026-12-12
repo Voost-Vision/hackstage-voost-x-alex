@@ -1,4 +1,12 @@
 import {fromLandmarks} from './detector.js';
+
+// Evaluate every pose and every competing joint in the same monitor pixels.
+// Input size changes must not change visibility thresholds or track positions.
+export function poseResult(landmarks, monitor) {
+  const poses = fromLandmarks(landmarks,monitor.videoWidth || monitor.width,monitor.videoHeight || monitor.height);
+  return {landmarks,people:landmarks.length,poses};
+}
+
 export async function makeCameraModel(maxPeople=4){
   const {FilesetResolver,PoseLandmarker}=await import('./vision_bundle.mjs');
   const files=await FilesetResolver.forVisionTasks(new URL('./wasm',location.href).href);
@@ -9,10 +17,10 @@ export async function makeCameraModel(maxPeople=4){
   });
   let stamp=-1;
   return {
-    run(frame,time){
+    run(frame,time,monitor=frame){
       stamp=Math.max(stamp+1,Math.round(time*1000));
       const {landmarks}=api.detectForVideo(frame,stamp);
-      return {landmarks,people:landmarks.length,poses:fromLandmarks(landmarks,frame.videoWidth||frame.width,frame.videoHeight||frame.height)};
+      return poseResult(landmarks,monitor);
     },
     close(){api.close()}
   };

@@ -52,10 +52,55 @@ export class Framing {
   }
 }
 
+function fit(w, h, longEdge, shortEdge = Infinity) {
+  const scale = Math.min(1, longEdge / Math.max(w, h), shortEdge / Math.min(w, h));
+  return {width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale))};
+}
+
+export class AnalysisResolution {
+  constructor() {
+    this.reset(null);
+  }
+
+  reset(crop, mode = 'auto') {
+    this.mode = mode;
+    this.crop = crop;
+    this.size = crop ? fit(crop.w, crop.h, 3840, 2160) : null;
+    this.slow = [];
+  }
+
+  get settings() {
+    return {analysis_mode:this.mode, analysis_width:this.size?.width ?? null, analysis_height:this.size?.height ?? null};
+  }
+
+  // Each step needs its own full window. Never increase a smaller crop.
+  record(ms) {
+    if (this.mode !== 'auto' || !this.size) return false;
+    const edge = Math.max(this.size.width, this.size.height);
+    if (edge <= 1280) return false;
+    this.slow.push(ms > 125);
+    if (this.slow.length > 8) this.slow.shift();
+    if (this.slow.length < 8 || this.slow.filter(Boolean).length < 6) return false;
+    this.size = fit(this.crop.w, this.crop.h, edge > 1920 ? 1920 : 1280);
+    this.slow = [];
+    return true;
+  }
+}
+
+// Pass native frames straight to Pose. Only a crop or a size limit needs
+// a second surface, always drawn from the video before any display effects.
+export function analysisFrame(video, crop, {width, height}, context) {
+  if (width === video.videoWidth && height === video.videoHeight) return video;
+  const {canvas} = context;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  context.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
+  return canvas;
+}
+
 export function drawVideoFrame(canvas, context, video, crop = cropFor(video.videoWidth, video.videoHeight)) {
   const {videoWidth: w, videoHeight: h} = video;
-  const scale = Math.min(1, 960 / Math.max(w, h));
-  const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
+  const {width, height} = fit(w, h, 960);
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;

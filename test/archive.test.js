@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ArchiveRun, isLaptop} from '../archive.js';
 import {createArchive, localRequest} from '../archive-store.js';
+import {AnalysisResolution, cropFor} from '../zoom.js';
 
 const settings = {zoom:1,clarity:100,hold_ms:1200};
 const report = {source:'video',status:'interrupted',duration_ms:0,events:[],errors:[],settings:[settings]};
@@ -123,6 +124,26 @@ test('local file survives a source change byte for byte, across multiple slices'
   assert.equal(data.media.file,'original.mov');
   assert.equal(JSON.stringify(data).includes('private name'),false);
   assert.deepEqual(await readFile(join(root,session.id,'original.mov')),bytes);
+});
+
+test('the journal retains the X input at each change and the exact size used for an event',async t=>{
+  const {run,read} = await fixture(t);
+  const session = run('video',new File(['original'],'clip.mp4'));
+  const analysis = new AnalysisResolution(), crop = cropFor(3840,2160);
+  const config = at_ms => ({at_ms,crop,...analysis.settings});
+  analysis.reset(crop);
+  session.setting(config(0));
+  session.event({frame_ms:1200,settings:config(1200)});
+  for (let i=0;i<8;i++) analysis.record(160);
+  session.setting(config(1280));
+  analysis.reset(crop,'native');
+  session.setting(config(1800));
+  await session.finish('ended',true);
+  const saved = await read(session.id);
+  assert.deepEqual(saved.settings.slice(1).map(s=>[s.analysis_mode,s.analysis_width,s.analysis_height]),
+    [['auto',3840,2160],['auto',1920,1080],['native',3840,2160]]);
+  assert.equal(saved.events[0].settings.analysis_width,3840);
+  assert.deepEqual(saved.settings[2].crop,crop);
 });
 
 test('a completed copy is available during playback and verified again on finalization',async t=>{
