@@ -205,7 +205,7 @@ test('one visible arm or a second, even headless, claim precludes attribution', 
   for (const upperLinks of [undefined,[true,false],[false,true]]) {
     assert.equal(sample(new Detector(),[{...hidden,upperLinks}]).length,0);
   }
-  for (const i of [13,14,15,16]) {
+  for (const i of [11,12,13,14,15,16]) {
     const complete=landmarks(), incomplete=[];
     incomplete[i]={...complete[i]};
     assert.deepEqual(fromLandmarks([complete,incomplete],400,350),[]);
@@ -246,9 +246,25 @@ test('open hands, closed fists, missing or uncertain fingers preserve a clear ch
   }
 });
 
+test('one stray face point, fingertip or hip cannot veto two complete arms', () => {
+  for (const edit of [
+    p=>{p[0].x=.9;},
+    p=>{p[7].x=.01;},
+    p=>{p[21].x=.9;},
+    p=>{p[17].x=.9; p[21]=null;},
+    p=>{p[18]=p[20]=null; p[22].x=.05;},
+    p=>{p[23].x=.99;},
+    p=>{p[24].y=.02;},
+  ]) {
+    const person=withHands();
+    edit(person);
+    assert.equal(sample(new Detector(),fromLandmarks([person],400,350)).length,1);
+  }
+});
+
 test('reject disconnected hands, reversed torso, mixed elbows and duplicate hand claims', () => {
   for (const edit of [
-    p=>{p[21].x=.9;},
+    p=>{for(const i of [17,19]) p[i].x=.9;},
     p=>{for(const i of [17,19,21]) p[i]={...p[i+1]};},
     p=>{for(const i of [18,20,22]) p[i]={...p[16],x:.5,y:.31};},
     p=>{[p[23],p[24]]=[p[24],p[23]];},
@@ -261,6 +277,102 @@ test('reject disconnected hands, reversed torso, mixed elbows and duplicate hand
   const person=withHands(), other=[];
   for (const i of [17,19,21]) other[i+1]={...person[i]};
   assert.deepEqual(fromLandmarks([person,other],400,350),[]);
+});
+
+test('a changing facial scale never splits a fixed shoulder track or duplicates a hold', () => {
+  for (const shift of [0,75]) {
+    alternateFace(shift);
+  }
+});
+
+function alternateFace(shift) {
+  const person=landmarks(), detector=new Detector(), events=[];
+  for (const i of [13,14,15,16]) person[i].y+=shift/350;
+  for (const i of [2,5,7,8]) person[i].x=.5+.7*(person[i].x-.5);
+  for (let i=0;i<=60;i++) {
+    const covered=i%2===1;
+    person[0].visibility=covered ? .1 : .95;
+    const poses=fromLandmarks([person],400,350);
+    assert.ok(Math.abs(poses[0].span-(covered ? 100 : 70))<1e-8);
+    const observation=detector.observe(poses,i/10);
+    assert.ok(Math.abs(observation.active[0].held-i/10)<1e-8);
+    events.push(...observation.events);
+  }
+  assert.deepEqual(events.map(e=>[e.time,e.inferredHead,e.level]),[[1.2,true,shift?'head':'above']]);
+}
+
+// Pinhole projection in shoulder-width units. Depth increases towards the lens.
+function projected({mirror,depth,elbow,wrist,open}) {
+  const person=landmarks(400,350,mirror);
+  function put(index,[x,y,z]) {
+    const scale=100*depth/(depth-z);
+    person[index]={x:(200+(mirror?-x:x)*scale)/400,y:(230-y*scale)/350,
+      presence:.98,visibility:.97};
+  }
+  for (const side of [0,1]) {
+    const sign=side?-1:1;
+    put(13+side,[-sign*elbow[0],elbow[1],elbow[2]]);
+    put(15+side,[sign*wrist[0],wrist[1],wrist[2]]);
+    for (const [i,dx,dy] of [[17,.15,.07],[19,.08,.23],[21,-.04,.12]]) {
+      put(i+side,[sign*(wrist[0]+(open?dx:.02)),wrist[1]+(open?dy:.03),wrist[2]]);
+    }
+  }
+  return person;
+}
+
+test('foreshortened arms stay connected in perspective, even over unreliable facial landmarks', () => {
+  for (const mirror of [false,true]) for (const open of [false,true]) {
+    for (const [level,depth,elbow,wrist] of [
+      ['above',3,[.4,.74,.18],[.24,1.26,.32]],
+      ['head',3,[.38,.05,.78],[.22,.59,.9]],
+      ['head',3,[.49,.12,.78],[.25,.62,.85]],
+      ['head',6,[.46,.04,.78],[.19,.51,.86]],
+      ['head',6,[.45,.08,.78],[.16,.52,.86]],
+    ]) {
+      const person=projected({mirror,depth,elbow,wrist,open});
+      if (level==='head') {
+        person[0].x=.78;
+        person[2].y=.2;
+        person[7].x=.95;
+        person[17]=person[20]=null;
+      }
+      const poses=fromLandmarks([person],400,350);
+      const events=sample(new Detector(),poses);
+      assert.deepEqual(events.map(e=>[e.time,e.level]),[[1.2,level]],JSON.stringify({elbow,mirror,open}));
+      if (level==='head') {
+        assert.ok(events[0].inferredHead);
+        person[14].visibility=.7;
+        assert.deepEqual(fromLandmarks([person],400,350),[]);
+      }
+    }
+  }
+});
+
+test('perspective cannot turn applause, a V, a low X or a shared wrist into a signal', () => {
+  for (const [elbow,wrist] of [
+    [[.48,.06,.75],[.03,.62,.9]],
+    [[.48,.06,.75],[-.6,.62,.9]],
+    [[.48,-.58,.75],[.25,.04,.9]],
+  ]) {
+    const person=projected({depth:3,elbow,wrist});
+    person[0]=null;
+    for (let i=17;i<=22;i++) person[i]=null;
+    const poses=fromLandmarks([person],400,350);
+    assert.equal(poses.length,1);
+    assert.equal(sample(new Detector(),poses).length,0);
+  }
+  const person=projected({depth:3,elbow:[.38,.05,.78],wrist:[.22,.59,.9]});
+  const other=[];
+  person[0]=null;
+  other[16]={...person[15]};
+  assert.deepEqual(fromLandmarks([person,other],400,350),[]);
+});
+
+test('an abrupt replacement by another body cannot inherit an unfinished hold', () => {
+  const detector=new Detector(), second=landmarks();
+  for(const p of second.filter(Boolean)) p.x+=.1;
+  assert.equal(sample(detector,[high],0,10).length,0);
+  assert.deepEqual(sample(detector,fromLandmarks([second],400,350),11,35).map(e=>e.time),[2.3]);
 });
 
 test('never join different people or count a shared arm twice', () => {

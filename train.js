@@ -9,7 +9,8 @@ function dataset(seed,n) {
   const between = (a,b) => a+(b-a)*rand();
   const data = [];
   for (let i=0;i<n;i++) {
-    const mode = i%14, positive = mode<4 || mode===9 || mode===12 || mode===13;
+    const mode = i%18, positive = mode<4 || mode===9 || mode===12 || mode===13 ||
+      mode===14 || mode===15;
     const elevation = between(-.17,.09), e = between(.2,.48), w = between(.14,.41);
     const reach = between(.44,.77), asym = between(-.07,.07);
     const a = [-e,elevation], b = [e,elevation+asym];
@@ -27,9 +28,26 @@ function dataset(seed,n) {
     if (mode===11) { a[0] -= .53; u[0] -= .53; }        // unrelated arm
     const noisy = ([x,y]) => [x+between(-.04,.04), y+between(-.04,.04)];
     const shoulderHeight = between(.63,.89);
+    // Project raised forearms closer to the lens than the shoulders.
+    // Generate the same perspective for a low crossing and meeting wrists.
+    if (mode>=14) {
+      const depth=between(2.6,9), forward=between(.55,.82);
+      const elbow=between(.23,.53), lift=mode===16 ? between(-.76,-.48) : between(-.04,.18);
+      const wrist=mode===17 ? between(-.04,.04) : between(.13,.36);
+      const rise=between(.4,.68);
+      for (const [side,start,end] of [[-1,a,u],[1,b,v]]) {
+        const elbowScale=depth/(depth-forward+between(-.08,.08));
+        const wristScale=depth/(depth-forward+between(-.18,.08));
+        start[0]=side*elbow*elbowScale;
+        start[1]=shoulderHeight-lift*elbowScale;
+        end[0]=-side*wrist*wristScale;
+        end[1]=shoulderHeight-(lift+rise)*wristScale;
+      }
+    }
+    const inferredHead=mode===13 || mode===15 || mode===16;
     const pose = {
-      crown: mode===13 ? [0,shoulderHeight-.8] : noisy([0,0]), span: between(.89,1.12),
-      shoulders: [[-.5,shoulderHeight],[.5,shoulderHeight]].map(noisy), inferredHead:mode===13,
+      crown: inferredHead ? [0,shoulderHeight-.8] : noisy([0,0]), span: between(.89,1.12),
+      shoulders: [[-.5,shoulderHeight],[.5,shoulderHeight]].map(noisy), inferredHead,
       arms: [a,b,u,v].map(noisy),
     };
     const f = features(pose);

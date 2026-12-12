@@ -47,7 +47,8 @@ export function drawScene(ctx, seconds) {
     if(i%3===0) line(x-8,y+28,x+5,y+32,3,i%2?'#885acc':'#288ba6');
   }
   const pair=gate(20,29.8,.8), vee=gate(10,14.7,.5), clap=gate(15.5,19);
-  const high=Math.max(gate(5,9,.7),gate(14.1,14.3,.28),gate(31,37,.7),gate(46,51,.7));
+  // Finish lowering both arms and visibly rest before the next gesture.
+  const high=Math.max(gate(5,9,.7),gate(14.1,14.3,.28),gate(31,37,.7),gate(46,49.5,.7));
   const chest=gate(42,45), face=gate(52,55), wave=gate(56,59);
   const mix=(a,b,k)=>a+(b-a)*k;
   const marks=[];

@@ -4,35 +4,42 @@ export const distance = (a,b) => Math.hypot(...sub(a,b));
 const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
 const clamp = v => Math.max(-1, Math.min(1, v));
 
+// Only mutually consistent fingertips can corroborate or contradict a
+// wrist. An isolated outlier must not pull the centre towards another hand.
+export function handCluster(tips,width) {
+  const cluster = tips.filter(tip => tips.some(other =>
+    other!==tip && distance(other,tip)<=.47*width));
+  const centre = cluster.length<2 ? null : [0,1].map(axis =>
+    cluster.reduce((sum,p)=>sum+p[axis],0)/cluster.length);
+  return {tips:cluster,centre};
+}
+
 // Optional evidence stays on its anatomical side, before horizontal sorting.
 // Fingers may cluster at the wrist (a fist) or be completely out of view.
 export function connectedBody({shoulders,arms,hands,hips}) {
   if (!shoulders?.every(point)) return true; // marker links checked separately
   const width = distance(...shoulders);
   if (!width || !arms?.every(point)) return false;
-  const [left,right] = shoulders;
   if (hips?.every(point)) {
-    const [a,b] = hips;
-    const height = (a[1]+b[1]-left[1]-right[1])/(2*width);
-    if ((a[0]-b[0])*(left[0]-right[0])<=0 || distance(a,b)>1.55*width ||
-        height<.45 || height>2.65 || Math.abs(a[0]+b[0]-left[0]-right[0])>1.5*width) return false;
+    // Both sides must disagree with their shoulder. One misplaced or
+    // missing hip is too weak to establish a reversed/disconnected torso.
+    const invalid = hips.every((hip,i) => {
+      const height=(hip[1]-shoulders[i][1])/width;
+      return height<.45 || height>2.65 || Math.abs(hip[0]-shoulders[i][0])>width ||
+        distance(hip,shoulders[1-i])+.08*width<distance(hip,shoulders[i]);
+    });
+    if (invalid) return false;
   }
   for (const i of [0,1]) {
     const elbow = arms[i], wrist = arms[i+2], opposite = arms[3-i];
     if (distance(elbow,shoulders[i]) > distance(elbow,shoulders[1-i])+.08*width) return false;
     const hand = hands?.[i];
-    if (!hand?.tips.length) continue;
+    if (!hand?.centre) continue;
     const forearm = sub(wrist,elbow);
-    for (const tip of hand.tips) {
-      if (distance(tip,wrist)>.55*width || distance(tip,opposite)+.08*width<distance(tip,wrist) ||
-          hand.tips.some(other=>distance(other,tip)>.47*width)) return false;
-    }
-    if (hand.centre) {
-      const direction = sub(hand.centre,wrist);
-      const forward = direction[0]*forearm[0]+direction[1]*forearm[1];
-      if (forward < -.12*width*Math.hypot(...forearm) ||
-          distance(hand.centre,wrist)+.03*width >= distance(hand.centre,opposite)) return false;
-    }
+    const direction = sub(hand.centre,wrist);
+    const forward = direction[0]*forearm[0]+direction[1]*forearm[1];
+    if (distance(hand.centre,wrist)>.55*width || forward < -.12*width*Math.hypot(...forearm) ||
+        distance(hand.centre,wrist)+.03*width >= distance(hand.centre,opposite)) return false;
   }
   return true;
 }
@@ -57,8 +64,9 @@ export function features({crown, span, shoulders, arms, upperLinks, inferredHead
   for (const [shoulder, elbow, side] of [[l,a,-1],[r,b,1]]) {
     if (!shoulder) continue;
     const reach = distance(shoulder,elbow);
+    // A foreshortened upper arm can project onto its own shoulder.
     if (side*shoulder[0] < .1 || side*shoulder[0] > .95 ||
-        shoulder[1] < .3 || shoulder[1] > 1.35 || reach < .10 || reach > 1.32) return null;
+        shoulder[1] < .3 || shoulder[1] > 1.35 || (partial && reach < .10) || reach > 1.32) return null;
   }
 
   const x = sub(u,a), y = sub(v,b), z = sub(b,a);
@@ -73,8 +81,11 @@ export function features({crown, span, shoulders, arms, upperLinks, inferredHead
   const ratio = Math.min(nx,ny)/Math.max(nx,ny);
   const elbowLift = -Math.max(a[1],b[1]), wristLift = -Math.max(u[1],v[1]);
   const aboveShoulders = (partial ? .8 : Math.min(l[1],r[1])) + clearance;
-  const vector = [interior,angle,spread,up,gap,offset,clearance,ratio,aboveShoulders,
-    Math.abs(a[1]-b[1])].map(clamp);
+  // Spread alone cannot distinguish a crossing from two wrists on the
+  // same side. Measure the crossing height and both wrists' travel
+  // past the midline in half-shoulder spans, saturating at head height.
+  const vector = [interior,angle,spread,up,gap,offset,clearance,ratio,2*aboveShoulders,
+    Math.abs(a[1]-b[1]),2*Math.min(u[0],-v[0])].map(clamp);
 
   // The crossing must be in the head band or above it, clear of the chest.
   // Allow projected upper arms to shorten when the elbows point forward.
@@ -82,12 +93,16 @@ export function features({crown, span, shoulders, arms, upperLinks, inferredHead
     clearance >= -.62 && clearance < .85 && aboveShoulders > .13 &&
     offset < (partial || inferredHead ? .16 : .25) && elbowLift > -1.02 && wristLift > -.5 &&
     Math.abs(a[1]-b[1]) < .40 && Math.abs(u[1]-v[1]) < .45 &&
-    a[0] < -.08 && b[0] > .08 && gap > .28 && gap < 1.24 &&
+    a[0] < -.08 && b[0] > .08 && gap > .28 && gap < (partial ? 1.24 : 1.6) &&
     u[0] > .04 && v[0] < -.04 && spread > .19 && spread < 1.2 &&
-    ratio > (partial ? .63 : .5) && Math.min(nx,ny) > .32 && Math.max(nx,ny) < 1.22 &&
+    ratio > (partial ? .63 : .5) && Math.min(nx,ny) > .32 && Math.max(nx,ny) < (partial ? 1.22 : 1.5) &&
     (!partial || (Math.abs(a[0]+b[0]) < .34 && Math.abs(a[1]-b[1]) < .28));
-  return {vector,candidate,partial,inferredHead,level:clearance>0?'above':'head',
-    s:span,x:crown[0],y:crown[1]};
+  // Use one body coordinate system for tracking, regardless of which
+  // landmarks provided the head band. Only the marker demo can be partial.
+  const [left,right]=shoulders;
+  return {vector,candidate,partial,inferredHead,level:clearance>0?'above':'head',s,
+    x:partial ? crown[0] : (left[0]+right[0])/2,
+    y:partial ? crown[1] : (left[1]+right[1])/2-.8*s};
 }
 
 export function score(v,weights){

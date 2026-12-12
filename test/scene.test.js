@@ -46,3 +46,14 @@ test('demo keeps both X positions connected and excludes V, applause, mixed arms
     if (level==='head') assert.equal(events[0].inferredHead,true);
   }
 });
+
+test('one continuous demo releases the overhead X before the face-level X',()=>{
+  const detector=new Detector(), events=[];
+  for(let i=0;i<=180;i++) {
+    const time=46+i/20;
+    events.push(...detector.observe(sampleScene(time),time).events);
+  }
+  assert.deepEqual(events.map(e=>e.level),['above','head']);
+  assert.ok(events.every(e=>e.held>=1.2-1e-9));
+  assert.equal(events[1].inferredHead,true);
+});

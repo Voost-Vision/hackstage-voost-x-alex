@@ -1,4 +1,4 @@
-import {connectedBody,distance,features,score} from './geometry.js';
+import {connectedBody,distance,features,handCluster,score} from './geometry.js';
 import {weights,threshold} from './classifier.js';
 
 export const holdSeconds = 1.2;
@@ -95,6 +95,24 @@ function bodyAnchor(shoulders) {
   return {span,crown:[x,y-.8*span],inferredHead:true};
 }
 
+// A projected forearm across the expected face can corrupt even facial
+// landmarks marked visible. Without occlusion, require corroboration from
+// the other face points before discounting a contradictory measurement.
+function supportsEstimate(body,arms,read) {
+  if (!body || !arms.every(Boolean)) return false;
+  if (!read(0) || (!(read(2) && read(5)) && !(read(7) && read(8)))) return true;
+  const {crown:[x,y],span}=body;
+  const centre=[x,y+.35*span];
+  const nearby=[0,2,5,7,8].map(i=>read(i)).filter(p=>p && distance(p,centre)<.35*span);
+  if (nearby.length>=4) return true;
+  return [0,1].some(i=>{
+    const [ex,ey]=arms[i], [wx,wy]=arms[i+2];
+    if (ex===wx) return false;
+    const t=(x-ex)/(wx-ex);
+    return t>0 && t<1 && Math.abs(ey+t*(wy-ey)-y-.35*span)<.35*span;
+  });
+}
+
 export function fromLandmarks(landmarks,w,h) {
   const poses = [];
   for (const pose of landmarks) {
@@ -104,23 +122,25 @@ export function fromLandmarks(landmarks,w,h) {
           !(p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1)) return null;
       return [p.x*w,p.y*h];
     }
-    const visible = face(read);
+    const body = bodyAnchor([read(11,.78),read(12,.78)]);
+    const measured = face(read);
+    const visible = measured && (!body || (
+      distance(measured.crown,body.crown)<.3*body.span &&
+      body.span>=.6*measured.span && body.span<=1.65*measured.span));
     const confidence = visible ? .62 : .78;
     const shoulders = [read(11,confidence),read(12,confidence)];
-    const contradictory = read(0) && ((read(2) && read(5)) || (read(7) && read(8))) && !visible;
-    const head = visible ?? (contradictory ? null : bodyAnchor(shoulders));
     const arms = [13,14,15,16].map(i => read(i,confidence));
+    const head = visible ? measured : (supportsEstimate(body,arms,read) ? body : null);
     const hips = [read(23,.8),read(24,.8)];
     const hands = [0,1].map(side => {
       // Pose Landmarker supplies little finger, index and thumb, no palm
       // centre. Use a cluster only if at least two points corroborate it.
       const tips = [17,19,21].map(i=>read(i+side,.8)).filter(Boolean);
-      const centre = tips.length>=2 ? [0,1].map(axis=>
-        tips.reduce((sum,p)=>sum+p[axis],0)/tips.length) : null;
-      return {tips,centre};
+      return handCluster(tips,body?.span ?? head?.span ?? Infinity);
     });
     // Keep even unusable poses for conflict checks before filtering.
-    poses.push({...head,shoulders,arms,hips,hands,claims:[13,14,15,16].map(i => read(i))});
+    poses.push({...head,shoulders,arms,hips,hands,claims:[13,14,15,16].map(i => read(i)),
+      shoulderClaims:[read(11),read(12)]});
   }
   return independentPoses(poses);
 }
@@ -128,17 +148,18 @@ export function fromLandmarks(landmarks,w,h) {
 // Check each available forearm before discarding incomplete estimates.
 // A hidden second wrist does not make the first forearm independent.
 function conflicts(a,b) {
-  const scale = Math.min(a.span,b.span || a.span);
+  const scaleOf=p=>p.shoulders?.every(Boolean) ? distance(...p.shoulders) : p.span;
+  const scale = Math.min(scaleOf(a),scaleOf(b) || scaleOf(a));
   if (b.crown && distance(a.crown,b.crown)<.22*scale) return true;
   const other = b.claims ?? b.arms;
   return [0,1].some(i => [0,1].some(j => {
     const elbow = other?.[j] && distance(a.arms[i],other[j])/scale;
     const wrist = other?.[j+2] && distance(a.arms[i+2],other[j+2])/scale;
-    const shoulder = a.shoulders?.[i] && b.shoulders?.[j] &&
-      distance(a.shoulders[i],b.shoulders[j])/scale;
+    const origin=(b.shoulderClaims ?? b.shoulders)?.[j];
+    const shoulder = a.shoulders?.[i] && origin && distance(a.shoulders[i],origin)/scale;
     const hand = a.hands?.[i].centre, second = b.hands?.[j].centre;
     if (hand && second && distance(hand,second)<.11*scale) return true;
-    return (elbow != null && elbow < .08) || (wrist != null && wrist < .08) ||
+    return (shoulder != null && shoulder < .08) || (elbow != null && elbow < .08) || (wrist != null && wrist < .08) ||
       (elbow != null && elbow < .16 && ((wrist != null && wrist < .16) ||
         (shoulder != null && shoulder < .16)));
   }));
@@ -159,7 +180,7 @@ function associate(people,tracks) {
   for (const person of people) for (const track of tracks) {
     const {x,y,s} = person.f;
     const d = Math.hypot(track.x-x,track.y-y)/s;
-    if (d<.46 && Math.abs(Math.log(track.s/s))<.32) links.push({person,track,d});
+    if (d<.22 && Math.abs(Math.log(track.s/s))<.32) links.push({person,track,d});
   }
   links.sort((a,b) => a.d-b.d);
   return people.filter(person => {
