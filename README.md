@@ -2,11 +2,71 @@
 
 **HackStage 2026 · Voost Vision · Responsabil de proiect Alex**
 
-O persoană fără telefon poate cere ajutor încrucișându-și antebrațele în X **deasupra capului sau la nivelul lui timp de cel puțin 1,2 s**, inclusiv în fața capului, acoperind fața. Operatorul vede un posibil semn X, zona de probă și momentul înregistrat. Verifică imaginea înainte de a interpreta semnalul. Aplicația nu identifică persoane și nu trimite echipe de intervenție.
+O persoană fără telefon poate cere ajutor printr-un X făcut cu antebrațele. Voost X îi arată operatorului unde să privească. Operatorul verifică gestul și contextul. Prototipul funcționează local, fără identificare, evaluare medicală sau intervenție automată.
 
-## Pornire
+## Demonstrație rapidă pentru jurați · X din imagine
 
-În directorul proiectului, folosește Node.js 22 și npm. În PowerShell poți înlocui `npm` cu `npm.cmd` dacă scriptul `npm.ps1` este dezactivat. Prima instalare necesită internet.
+Pe laptop, cu **Node.js 22** (testat pe 22.23.2), deschide un terminal în directorul care conține `package.json`.
+
+```sh
+node server.js
+```
+
+Lasă terminalul deschis și accesează **[http://127.0.0.1:8796/?rapid=1](http://127.0.0.1:8796/?rapid=1)**. Acest flux funcționează fără instalarea MediaPipe și fără descărcarea modelelor. Poți porni serverul și cu `npm start` sau, în PowerShell, cu `npm.cmd start`.
+
+1. Pagina se deschide pe **Cameră**, cu **X rapid din imagine · Experimental** bifat. Camera pornește doar la comandă. Toți cei din cadru trebuie să fie de acord cu proba.
+2. **Arhivarea este bifată implicit.** Pentru o probă fără salvare, debifează **Arhivare locală pornită** înainte de pornire și apasă **Pornește fără salvare**. Pentru a păstra proba cu acordul voluntarului, lasă bifa și apasă **Înregistrează proba**. Permite accesul la cameră și așteaptă imaginea și starea **Activ**.
+3. Stai cu fața spre cameră. Lasă loc deasupra capului și păstrează în cadru umerii, coatele și mâinile. Pornește cu brațele jos. Încrucișează antebrațele **deasupra capului**, ține X-ul cel puțin **1,2 s**, apoi coboară complet brațele înainte de a repeta.
+4. Urmărește **lupa live** cu cerc galben și scor. Dacă apare un card **Alertă vizuală de verificat** sub imagine, apasă **Vezi originalul →**. Compară cadrul larg **Inițial** cu decupajul **Zoom** dintr-un moment ulterior. Urmărește fiecare braț până la umăr.
+5. Închide detaliul cu **Închide**. La final apasă **Oprește** sau, dacă vezi **REC**, **Oprește și salvează** și așteaptă **Salvat · complet**.
+
+### Ce arată cele două fotografii
+
+| Pe ecran | Cum se interpretează |
+| --- | --- |
+| Lupă live | Prima potrivire peste 65/100 poate apărea în lupă înaintea cardului. Cadrul larg rămâne vizibil. |
+| **Inițial** | Cardul apare la al treilea cadru distinct consecutiv cu poziție, mărime și formă compatibile, fiecare cu scor **> 65/100**. Seria se întrerupe dacă forma lipsește, scorul coboară la 65 sau mai jos ori trec peste 450 ms între cadre. |
+| **Se verifică…** | În cel mult **600 ms** de la cadrul inițial, aplicația caută X-ul în aceeași zonă pe primul cadru ulterior cu pixeli diferiți și aceleași dimensiuni. |
+| **Confirmat vizual** | Și decupajul din al doilea moment conține o formă compatibilă cu scor strict peste 65/100. |
+| **Neconfirmat** | Scorul este prea mic, forma lipsește sau verificarea a fost întreruptă ori indisponibilă. La **Fără cadru nou** rămâne doar fotografia inițială. |
+
+Marcajele de timp de pe card indică minutele, secundele și milisecundele din sursa video. Cele 600 ms limitează doar a doua verificare. Timpul până la apariția cardului depinde de ritmul cadrelor și de procesare. Cronometrul **REC** pornește separat, la începutul înregistrării.
+
+**Ca operator, verifică** dacă antebrațele aceleiași persoane se intersectează la nivelul capului sau deasupra lui timp de cel puțin 1,2 s. Urmărește durata în direct sau în înregistrare. Cele două fotografii singure sunt insuficiente. Scorul exprimă asemănarea cu forma căutată. Intenția persoanei rămâne de verificat.
+
+**Încearcă și un V, aplauze sau un X la piept.** Dacă apare un card la aceste gesturi, tratează-l ca posibilă confuzie. Repetă X-ul deasupra capului, întâi la 45° față de cameră, apoi din profil. Din lateral, brațele se pot acoperi și gestul poate trece neobservat. Un X din decor sau brațele unor persoane diferite pot produce un card. Dacă detectorul pierde forma în două cadre analizate la rând și apoi o regăsește, același gest poate genera un alt card.
+
+### Ce rămâne pe laptop
+
+Analiza rulează în browser. Aplicația păstrează datele pe laptop, fără transfer către servicii externe.
+
+- Browserul păstrează în memorie cel mult **4 carduri**, fiecare timp de maximum **60 s**. Schimbarea sursei sau debifarea analizei le șterge. Fotografiile, scorurile și verdictul rapid lipsesc din **Semnalări de verificat**, din jurnal și din **Exportă JSON anonim**. Contorul poate rămâne la zero chiar dacă apar carduri.
+- Cu arhivarea bifată, serverul local scrie în `~/Documents/VoostX-Tests` jurnalul `session.json` și înregistrarea camerei fără microfon, inclusiv la o probă fără carduri. **Am făcut X** adaugă un marcaj manual în jurnal. Pentru **Video local**, arhiva păstrează fișierul integral, inclusiv sunetul existent. Debifarea ulterioară lasă pe disc ce s-a scris deja.
+- Pentru **Video local**, alege un fișier pentru care ai acordul celor filmați și apasă **Pornește**. Ambele surse folosesc doar imaginea, fără estimarea posturii, schelet sau urmărirea mâinilor. La **Oprit** sau **Indisponibil**, bifează din nou **X rapid din imagine · Experimental**. **Demo** deschide o simulare separată.
+
+### Cum se reproduce analiza imaginii
+
+[Detectorul de contururi](pixel-search.js) caută diagonale la mai multe scări, pornind de la 22°, 33°, 45°, 57° și 68° față de orizontala imaginii. Aceste unghiuri descriu liniile din cadru. Unghiul camerei față de participant poate schimba forma vizibilă a X-ului. [Analiza](pixel-alert.js) verifică intersecția, contrastul unei posibile siluete dedesubt și continuitatea între cadre. [Lupa](pixel-lens.js) și [verificarea prin zoom](pixel-zoom.js) lucrează pe imaginea monitorului înainte de filtrul de claritate, cu latura lungă de cel mult 960 px. Aplicația analizează cel mult 15 cadre pe secundă. Cadrele repetate sunt ignorate.
+
+Agenții Codex cu GPT-6.3 Astra au contribuit la analiza imaginii, interfață, teste și documentație. [Clasificatorul AI local](pixel-score.js) calculează scorul din 43 de măsurători ale contururilor, contrastului și continuității brațelor, cu o rețea de 10 neuroni ascunși.
+
+[Generatorul proiectului](train-pixel.mjs) produce 16.384 de imagini sintetice de 96 × 96 px pentru antrenare, jumătate cu gestul căutat. Variază mânecile, înclinarea, acoperirea și lumina. Exemplele fără gest includ aplauze, grilaje și X-uri din decor. Antrenarea folosește exclusiv datele generate în proiect, fără fotografii reale, ponderi preantrenate sau biblioteci externe.
+
+```sh
+node train-pixel.mjs --check
+node train-pixel.mjs --eval
+node --test "test/pixel-*.test.mjs"
+```
+
+`--check` repetă antrenarea cu sămânța `0x121226a1`, verifică identitatea ponderilor fără a rescrie fișierul și rulează evaluarea. `--eval` evaluează direct ponderile livrate pe 256 de exemple din fiecare dintre cele 21 de categorii sintetice, cu sămânța `0x121226f7`. Coloana `above65` numără scorurile peste prag. Timpii măsoară evaluarea unei forme propuse. Testele acoperă căutarea, scorul, succesiunea cadrelor, lupa, zoomul și interfața. Rezultatele sintetice nu estimează precizia în mulțimi.
+
+## Varianta clasică · postură și semnalări automate
+
+[Deschide varianta clasică](http://127.0.0.1:8796/) fără `?rapid=1`. Pornește pe **Demo**. Pentru **Cameră** și **Video local**, MediaPipe estimează articulațiile. O semnalare automată cere minimum **6 observații acceptate și 1,2 s** de gest observat. Poți bifa separat **X rapid din imagine · Experimental** pentru a vedea și cardurile. Acestea rămân independente de semnalările automate.
+
+### Instalarea modelelor pentru varianta clasică
+
+În același director, cu Node.js 22.23.2 și npm, oprește întâi serverul rapid cu Ctrl+C dacă rulează. Prima instalare a variantei clasice necesită internet.
 
 ```sh
 npm ci --ignore-scripts
@@ -24,7 +84,7 @@ Fiecare comandă de instalare a modelelor verifică amprentele SHA-256 din [setu
 
 ```sh
 npm test
-npm start
+node server.js
 ```
 
 Dacă testele trec și serverul pornește, deschide [aplicația de pe laptop](http://127.0.0.1:8796/). Serverul livrează local modelele și biblioteca WebAssembly și ascultă doar pe interfața locală. Pe telefon, camera necesită o conexiune HTTPS privată cu certificat acceptat de browser. Adresa 127.0.0.1 pe telefon desemnează telefonul însuși.
@@ -39,7 +99,7 @@ Pentru **Cameră** sau **Video local**, alege din **Model de postură** înainte
 
 | Opțiune | Când o alegi | Ce încearcă aplicația |
 | --- | --- | --- |
-| **Automat · laptop** (Auto) | O persoană în prim-plan. Opțiunea implicită pe laptopul local. | Heavy GPU pentru o singură postură, instalat cu `npm run setup:heavy`. |
+| **Automat · laptop** (Auto) | Implicit o persoană în prim-plan. Opțional, două persoane pe laptopul local. | Heavy GPU pentru câte o postură pe zonă, instalat cu `npm run setup:heavy`. |
 | **Heavy GPU · grup** | Mai multe persoane în cadru, de exemplu pentru harta de mișcare. | Același fișier Heavy, pentru cel mult 4 posturi. |
 | **Lite CPU** | Implicit pe mobil. Util și când GPU nu este disponibil. | Modelul de bază, pentru cel mult 4 posturi. |
 | **Full GPU · prim-plan** | O persoană, numai pe laptopul local. | Full din `npm run setup:full`. Analizează o copie oglindită și readuce reperele în orientarea originală. |
@@ -58,7 +118,11 @@ Pe laptopul local, alege **Cameră** sau **Video local**, apoi **Automat · lapt
 
 Opțiunea experimentală de încadrare pornește debifată. Se aplică doar cu Heavy activ și imagine în format peisaj. Pose primește o copie extinsă în jos cu o bandă gri de circa 60% din înălțimea imaginii. Aplicația readuce reperele la coordonatele inițiale. Imaginea afișată, înregistrarea și gestul cerut rămân neschimbate.
 
-## Cum faci o probă
+### Două persoane în prim-plan
+
+În **Automat · laptop**, bifează **Două persoane · stânga și dreapta** înainte de pornire. Această opțiune și **Prim-plan cu pumnii închiși** se exclud reciproc. Așază câte o persoană de fiecare parte a imaginii. Cu Heavy activ, aplicația analizează separat două zone care se suprapun în centru. Atribuie fiecare postură după mijlocul umerilor. Verifică atent brațele la granița dintre zone.
+
+## Cum faci o probă în varianta clasică
 
 1. **Demo**. Apasă „Pornește” și urmărește secvența de un minut. Scena Nord este o zonă fictivă. Detectorul citește reperele colorate din pixelii animației. Poți pune pauză sau relua de la început.
 2. **Cameră**. Folosește numai voluntari care și-au dat acordul. Pe laptop alege camera, apasă „Înregistrează proba” și permite accesul. Pentru analiză fără înregistrare debifează arhivarea și apasă „Pornește fără salvare”. Pe telefon apasă „Pornește camera”. Așteaptă să apară imaginea și starea „Activ”. Cuprinde în cadru umerii și ambele brațe. Ține X-ul deasupra capului, coboară brațele, apoi formează X-ul în fața ochilor. În fiecare poziție menține intersecția cel puțin 1,2 s. Încearcă apoi o ridicare în V, aplauze, un X la piept și, în modul de grup, două persoane cu brațe suprapuse. Oprește camera la final.
@@ -132,10 +196,10 @@ După un marcaj, aplicația rezumă cadrele analizate în ultimele 10 secunde de
 
 ### Cum se verifică un X în prim-plan
 
-În **Cameră** și **Video local**, folosește **Automat · laptop** cu Heavy activ sau **Full GPU · prim-plan**. Verificările de mai jos cer o singură postură. Confirmarea cere în continuare **cel puțin 1,2 s și 6 observații acceptate**. Timpul neobservat nu se adună.
+În **Cameră** și **Video local**, folosește **Automat · laptop** cu Heavy activ sau **Full GPU · prim-plan**. Detectorul poate verifica separat câte o postură în fiecare zonă a opțiunii **Două persoane · stânga și dreapta**. Confirmarea cere în continuare **cel puțin 1,2 s și 6 observații acceptate**. Timpul neobservat nu se adună.
 
 - **Semnalare automată.** Dacă modelul de postură (Pose) vede clar umerii și măsoară ambele coate și încheieturi, dar unele scoruri sunt prea mici pentru verificarea obișnuită, aplicația verifică și direcția a cel puțin două degete de la fiecare mână. Folosește reperele Pose din același cadru, chiar și cu **Mâini live** oprit. Degetele nu pot înlocui o articulație lipsă.
-- **X aproape de încheieturi.** Detectorul verifică direcția pumnilor dacă verificarea obișnuită și cea cu degetele nu acceptă cadrul. Poate semnala automat X-ul chiar dacă ai debifat **Prim-plan cu pumnii închiși** și **Mâini live**. Intersecția trebuie să fie în interiorul ambelor segmente cot–încheietură, de la frunte în sus. Simpla atingere a încheieturilor nu ajunge. Această verificare lipsește în **Demo**, pe receptorul DJI și în modurile de grup.
+- **X aproape de încheieturi.** Detectorul verifică direcția pumnilor dacă verificarea obișnuită și cea cu degetele nu acceptă cadrul. Poate semnala automat X-ul chiar dacă ai debifat **Prim-plan cu pumnii închiși** și **Mâini live**. Intersecția trebuie să fie în interiorul ambelor segmente cot–încheietură, de la frunte în sus. Simpla atingere a încheieturilor nu ajunge. Verificarea este disponibilă în prim-plan, inclusiv în zonele separate pentru două persoane. În **Demo**, **Lite CPU** și **Heavy GPU · grup** se aplică regulile obișnuite.
 - **Posibil X · verifică mâinile.** Dacă poziția coatelor este incertă, **Mâini live** poate detecta două mâini ridicate. Dacă umerii se văd clar și orientarea mâinilor sugerează un X la nivelul capului sau deasupra, apare doar un indiciu pentru verificare manuală. Pentru un singur astfel de indiciu, butonul galben arată „1 posibil X · verifică”.
 
 Alte indicii pot apărea când direcția palmelor se potrivește cu poziția coatelor sau când contururile mânecilor susțin un X la o singură postură cu umerii, coatele și cel puțin o încheietură vizibile. Aceste verificări cer minimum 1,2 s. **Original** și dezactivarea **Mâini live** suspendă verificările pentru indicii.
@@ -144,7 +208,7 @@ Alte indicii pot apărea când direcția palmelor se potrivește cu poziția coa
 
 **Arhivarea este pornită implicit** la deschiderea [interfeței localhost](http://localhost:8796/) sau [127.0.0.1](http://127.0.0.1:8796/). Citește informarea de deasupra monitorului înainte de pornire. Folosește numai probe sintetice sau cu acord pentru înregistrare și analiză. Pentru o probă fără salvare debifează „Arhivare locală pornită” înainte de test. Debifarea în timpul probei oprește înregistrarea sau copierea, cu finalizarea scrierilor deja începute. Părțile deja salvate rămân pe disc. Poți continua analiza fără arhivare. Rebifarea se aplică de la următoarea probă. Pe telefon prin HTTPS arhivarea este dezactivată.
 
-Fiecare pornire nouă creează un director cu data UTC și un identificator aleator sub `~/Documents/VoostX-Tests` (pe laptopul lui Alex, `C:\Users\Alex\Documents\VoostX-Tests`). Se înregistrează doar probe pornite explicit în aplicație. Nu se caută fișiere pe calculator și nu se monitorizează alte aplicații.
+Cu arhivarea activă, fiecare probă nouă primește un director cu data UTC și un identificator aleator sub `~/Documents/VoostX-Tests`. Arhiva include doar probe pornite explicit în aplicație. Cardurile rapide și imaginile lor nu se scriu ca fișiere separate. Gestul poate fi vizibil în filmarea arhivată.
 
 - **Demo** salvează doar `session.json`. Pauza și continuarea aparțin aceleiași probe. Reluarea de la început creează o probă separată.
 - **Video local** copiază fișierul selectat abia când pornești proba. `original.*` păstrează octeții originali, inclusiv sunetul și eventualele metadate. Pentru o extensie necunoscută se folosește `.bin`. Schimbarea sursei închide proba și lasă copierea să se termine. Debifarea arhivării poate întrerupe copierea.
@@ -152,17 +216,17 @@ Fiecare pornire nouă creează un director cu data UTC și un identificator alea
 
 Verifică indicatorul și așteaptă **Salvat** înainte să închizi fila. Ultimele opt caractere identifică directorul, iar numărul de octeți confirmă cât video a primit serverul. „Salvat · întrerupt” înseamnă că arhiva este scrisă, dar proba s-a oprit prematur. „Salvare eșuată” indică o problemă la înregistrare sau scriere. De la pornirea înregistrării până la finalizarea salvării, aplicația cere browserului să te avertizeze dacă închizi sau reîncarci fila. Avertismentul nu este garantat. La închidere bruscă se pot pierde ultimul fragment, semnalări și marcaje. Fișierele `.part` sunt incomplete. Un jurnal rămas cu `archive: pending` nu confirmă finalizarea.
 
-Jurnalul local separat de export conține momentele pornirii, analizei și opririi, durata în milisecunde, sursa, starea completă sau întreruptă, motivul opririi, pauzele, erorile, rezoluția, zoomul, zona și claritatea. Pentru gesturi păstrează momentul cadrului și afișării, durata observată, nivelul X-ului, configurația și decizia operatorului dacă există (`verified` sau `dismiss`). Verdictul se poate salva și după oprire cât timp semnalul este în listă și sesiunea este disponibilă. La cameră, `recording_ms` măsoară momentul semnalării față de pornirea înregistrării, iar `frame_ms` față de pornirea analizei.
+Jurnalul local separat de export conține momentele pornirii, analizei și opririi, durata în milisecunde, sursa, starea completă sau întreruptă, motivul opririi, pauzele, erorile, rezoluția, zoomul, zona și claritatea. Pentru semnalările automate din varianta clasică păstrează momentul cadrului și afișării, durata observată, nivelul X-ului, configurația și decizia operatorului dacă există (`verified` sau `dismiss`). Verdictul se poate salva și după oprire cât timp semnalul este în listă și sesiunea este disponibilă. La cameră, `recording_ms` măsoară momentul semnalării față de pornirea înregistrării, iar `frame_ms` față de pornirea analizei.
 
 Serverul acceptă scrieri numai prin conexiune directă pe interfața locală, cu aceeași origine HTTP, gazdă și port, fără redirecționare prin proxy. Arhiva nu are index sau rută de citire. Conținutul rămâne local în afara depozitului, fără publicare ori transfer extern de către aplicație. Fișierele video pot conține date personale. Protejează directorul și șterge manual probele când analiza s-a încheiat. Aplicația nu criptează și nu șterge automat arhiva.
 
 O eroare de salvare poate sosi după ce începi altă probă. Panoul păstrează până la patru avertismente detaliate și numără separat erorile mai vechi. Poți închide avertismentele după verificare. Dacă dai un verdict în timp ce o salvare este în curs, așteaptă confirmarea scrierii care conține și acea decizie.
 
-### Cum citești diagnosticul local
+### Cum citești diagnosticul local de postură
 
-După înregistrarea unei probe cu camera, caută în `session.json` secțiunea opțională `diagnostics`. Pentru un marcaj la 5,3 s, verifică în `seconds` rândul cu `recording_second` egal cu 5 și secundele anterioare. Timpul pornește de la REC, iar prima secundă are numărul 0.
+În modul rapid, secțiunea `diagnostics` poate rămâne goală, deoarece aplicația analizează doar imaginea. În varianta clasică, după înregistrarea unei probe cu camera, caută în `session.json` secțiunea opțională `diagnostics`. Pentru un marcaj la 5,3 s, verifică în `seconds` rândul cu `recording_second` egal cu 5 și secundele anterioare. Timpul pornește de la REC, iar prima secundă are numărul 0.
 
-- `pose_model` indică modelul consemnat (`lite-cpu`, `heavy-gpu` sau `full-gpu`). Câmpul poate rămâne `null` dacă proba se oprește devreme. `heavy-gpu` poate desemna atât Auto în prim-plan, cât și Heavy de grup. Când modelul cerut nu pornește și aplicația trece la Lite, `fallback_from` precizează modelul încercat, `heavy-gpu` sau `full-gpu`. În jurnale mai vechi, trecerea de la Auto la Lite putea apărea eronat drept `dual-gpu`. Auto încearcă numai Heavy pe GPU.
+- `pose_model` indică modelul consemnat (`lite-cpu`, `heavy-gpu` sau `full-gpu`). Câmpul poate rămâne `null` dacă proba se oprește devreme. `heavy-gpu` poate desemna Auto cu una sau două persoane ori Heavy de grup. Când modelul cerut nu pornește și aplicația trece la Lite, `fallback_from` precizează modelul încercat, `heavy-gpu` sau `full-gpu`. În jurnale mai vechi, trecerea de la Auto la Lite putea apărea eronat drept `dual-gpu`. Auto încearcă numai Heavy pe GPU.
 - `first_frame_recording_ms` indică începutul primei analize consemnate, în milisecunde de la REC. Poate rămâne `null` dacă nu s-a analizat niciun cadru.
 - `frames` numără cadrele analizate, iar `x_active` pe cele cu cel puțin un X în observare, inclusiv înainte de semnalare. `max_hold_ms` este durata maximă observată pentru un X în acel interval. Durata poate depăși o secundă dacă gestul a început mai devreme.
 - `approximate` grupează indicii pentru cadrele fără X activ, precum absența posturii sau repere slabe la coate și încheieturi. Același cadru poate apărea în ambele contoare pentru articulații. Pentru semnalările efective verifică `events`.
@@ -175,27 +239,27 @@ Serverul scrie jurnalul prin înlocuire atomică, la evenimente, periodic la 5 s
 
 `npm test` folosește directoare temporare și servere izolate pentru probe sintetice. Pentru o verificare manuală izolată, definește în procesul serverului `VOOST_X_TESTS_DIR` cu o cale absolută către un director temporar dedicat, în afara depozitului. Numai cu această variabilă, `PORT` poate desemna un alt port local pentru test. Deschide aceeași adresă HTTP de loopback pe portul ales. Fără variabila de test arhivarea rămâne limitată la portul 8796. Nu adăuga în Git fișierele de probă.
 
-## Ce urmărește detectorul
+## Ce urmărește detectorul clasic
 
-Contează intersecția din interiorul celor două antebrațe. Pentru cameră și fișiere video cerem două lanțuri umăr–cot–încheietură plauzibile din aceeași poziție MediaPipe. Când lipsesc reperele feței, folosim doi umeri aproximativ orizontali. Verificarea obișnuită cere atunci scoruri ridicate pentru toate cele șase articulații. În prim-plan se aplică și verificarea cu reperele degetelor descrisă mai sus. Distanța dintre umeri estimează scara și poziția capului. În demo, liniile colorate pot confirma legătura brațelor și când mulțimea acoperă marcajele umerilor. La finalul simulării apare și un X peste față.
+Contează intersecția din interiorul celor două antebrațe. Pentru cameră și fișiere video cerem două lanțuri umăr–cot–încheietură plauzibile din aceeași poziție MediaPipe. Când lipsesc reperele feței, folosim doi umeri aproximativ orizontali. În **Cameră** și **Video local**, verificarea obișnuită cere cel puțin 0,50 pentru vizibilitatea și prezența fiecăruia dintre cei doi umeri, cele două coate și cele două încheieturi. Pragul clasificatorului de postură este 0,50. Simularea păstrează pragul antrenat de 0,65. În prim-plan se aplică și verificarea cu reperele degetelor descrisă mai sus. Distanța dintre umeri estimează scara și poziția capului. În demo, liniile colorate pot confirma legătura brațelor și când mulțimea acoperă marcajele umerilor. La finalul simulării apare și un X peste față.
 
 Verificăm continuitatea fiecărui braț de la umăr până la încheietură. Când sunt clare, șoldurile susțin orientarea trunchiului. Reperele degetului mic, arătătorului și degetului mare ajută la verificarea legăturii mâinii cu încheietura. Cel puțin două repere oferă o aproximare a poziției mâinii, fără contur precis al palmei. Un pumn închis sau degete ascunse sunt acceptabile dacă brațele sunt clare. Nu se identifică automat ceasuri, inele ori unghii.
 
-**Verificarea experimentală la încheieturi** folosește trei repere Pose de la fiecare mână din același cadru. Degetul mic, arătătorul și degetul mare trebuie să apară grupate în prelungirea antebrațului. Pumnii contribuie doar la măsurarea deschiderii X-ului. Scorul minim al clasificatorului este **0,65**.
+**Verificarea experimentală la încheieturi** folosește trei repere Pose de la fiecare mână din același cadru. Degetul mic, arătătorul și degetul mare trebuie să apară grupate în prelungirea antebrațului. Pumnii contribuie doar la măsurarea deschiderii X-ului. Pentru un X oblic, detectorul poate verifica și direcția celor două antebrațe în raport cu poziția estimată a capului.
 
-Umerii, coatele, încheieturile și reperele degetelor trebuie să fie în cadru. Distanța dintre umeri trebuie să atingă cel puțin 46 px și 18% din latura scurtă a monitorului. Se ia minimul dintre vizibilitate (`visibility`) și prezență (`presence`, implicit 1). Pragurile minime sunt 0,85 pentru fiecare umăr, 0,30 pentru fiecare cot, 0,08 pentru fiecare încheietură și `Number.EPSILON` pentru fiecare deget.
+Pentru verificarea direcției pumnilor, umerii, coatele, încheieturile și reperele degetelor trebuie să fie în cadru. Distanța dintre umeri trebuie să atingă cel puțin 46 px și 18% din latura scurtă a monitorului. Se ia minimul dintre vizibilitate (`visibility`) și prezență (`presence`, implicit 1). Pragurile minime sunt 0,50 pentru fiecare umăr, 0,30 pentru fiecare cot, 0,08 pentru fiecare încheietură și `Number.EPSILON` pentru fiecare deget.
 
 ### Cum se măsoară continuitatea
 
 La cameră și video, analiza preia cel mai recent cadru prezentat, de cel mult 15 ori pe secundă. În **Video local**, la redare continuă, aplicația alege cel mult un cadru din fiecare interval de **80 ms** măsurat pe durata fișierului. Intervalele ratate se sar. Dacă browserul nu oferă `requestVideoFrameCallback`, aplicația se bazează pe avansul ceasului video, care poate ascunde un blocaj. Două cadre distincte pot arăta identic. Indicatorul „analize/s” măsoară ritmul analizelor pe o fereastră de până la două secunde. „Lent” avertizează că, la acest ritm, cele șase observații ar necesita mai mult de 1,2 s.
 
-Cronometrul adună doar intervalele dintre observații consecutive compatibile. Cadrele cu același marcaj de timp și intervalele neobservate nu adaugă timp. După o pauză scurtă în detecție, schimbarea poziției, scării sau formei brațelor poate anula progresul. După mai mult de 0,45 s fără o asociere validă, măsurarea reîncepe de la zero. Dacă două posturi par să împartă aceeași articulație, detectorul poate respinge asocierea chiar și când una dintre posturi este incompletă.
+Cronometrul adună doar intervalele dintre observații consecutive compatibile. Cadrele cu același marcaj de timp și intervalele neobservate nu adaugă timp. La cameră și video, mesajul „Se așteaptă brațul” indică o pauză în care progresul poate fi păstrat. La revenire, schimbarea poziției, scării sau formei brațelor poate anula progresul. După mai mult de 0,45 s fără o asociere validă, măsurarea reîncepe de la zero. Dacă două posturi par să împartă aceeași articulație, detectorul poate respinge asocierea chiar și când una dintre posturi este incompletă.
 
 Pentru a limita duplicatele, detectorul poate păstra temporar asocierea unui X deja semnalat chiar dacă un reper al degetelor devine neplauzibil. Ambele brațe trebuie să rămână complet vizibile, încrucișate și compatibile cu aceeași postură. Această excepție nu poate confirma un gest nou. Coboară brațele vizibil între încercări. Detectorul poate recunoaște încheierea gestului după cel puțin 0,85 s de repaus observat.
 
 După mai mult de 900 ms fără cadre noi, apare „Imagine întreruptă”. La cameră, marcajele manuale sunt suspendate până revin cadrele. Chiar dacă imaginea revine, oprirea camerei încheie proba cu starea „întreruptă”. Reia proba de la început pentru măsurători. O asociere anatomică greșită rămâne posibilă. Aplicația nu folosește recunoaștere facială ori identități persistente.
 
-## Zoom și verificarea unui detaliu
+## Zoom și verificarea unui detaliu în varianta clasică
 
 În **Cameră** sau **Video local**, după pornire, atinge zona de interes pentru 3×. Reglează zoomul digital între 1× și 12×. Poți muta centrul din imaginea mare sau direct din miniatura întregii surse. Cu tastatura, folosește Enter și săgețile pe imagine. „Reset 1×” revine la cadrul complet livrat de dispozitiv. La video poți schimba zona și în pauză.
 
@@ -236,10 +300,10 @@ Fișele publicate de LiteRT Community pentru [Pose Lite](https://huggingface.co/
 - **Postură și mâini**. Codex a contribuit la selecția Heavy, revenirea la Lite, afișarea celor 21 de puncte pe mână și testele sintetice. [vision.js](vision.js) configurează căutarea posturii cu pragul 0,32 în prim-plan și 0,50 în modurile pentru cel mult patru persoane. [hands-worker.js](hands-worker.js) folosește 0,35 pentru detectarea mâinilor și 0,40 pentru prezență. Etichetele „Pumn” și „Palmă deschisă” cer un scor de cel puțin 0,65. [skeleton.js](skeleton.js) folosește reperele Pose existente, fără alt model. În cadrul brut, verificarea mâinilor asociază `Left` cu brațul 11–13–15 și `Right` cu brațul 12–14–16. Vezi [schimbarea convenției de etichetare în MediaPipe](https://github.com/google-ai-edge/mediapipe/commit/ed0c8d8). Etichetele pot fi incerte când mâinile se acoperă. Codex a verificat prin rulări locale separarea indiciilor, afișarea scheletului și navigarea la cel mai recent indiciu.
 - **Harta de mișcare, versiunea 2**. Un agent Codex cu GPT-6.3 Astra a adăugat estimarea pe o fereastră scurtă și teste de stabilitate la schimbarea direcției. Verificarea se face cu `node --test test/motion.test.mjs test/motion-stability.test.mjs`, pe repere sintetice. Se păstrează sursele și dependențele versiunii 1.
 - **Harta de mișcare, versiunea 1**. La cererea lui Alex din 12 decembrie 2026, doi agenți Codex cu GPT-6.3 Astra au creat separat pentru acest proiect comparația mișcării, panoul și probele sintetice. Codex a integrat contribuțiile și a verificat lupa și prioritatea pe coordonate sintetice cu `node --test test/motion.test.mjs`. Harta folosește reperele Pose existente și Canvas 2D, fără model, bibliotecă, licență externă sau set de date suplimentar. Aceste teste nu măsoară performanța în mulțimi reale.
-- **Clasificarea semnului X** combină verificări geometrice cu un clasificator antrenat pe poziții sintetice generate aici. [train.js](train.js) generează până la 12.000 de exemple de antrenare, 2.400 de validare și 4.000 de test. Comanda `npm run train` regenerează ponderile și pragul din `classifier.js`. Aceste date nu măsoară capacitatea de detecție în mulțimi.
+- **Clasificarea semnului X în varianta clasică** combină verificări geometrice cu un clasificator antrenat pe poziții sintetice generate aici. [train.js](train.js) generează până la 12.000 de exemple de antrenare, 2.400 de validare și 4.000 de test. Comanda `npm run train` regenerează ponderile și pragul din `classifier.js`. Aceste date nu măsoară capacitatea de detecție în mulțimi.
 - **Clarificarea 2×, versiunea 1**, a fost dezvoltată de la zero în proiect cu ajutorul Codex. Comanda `npm run train:detail` regenerează local `detail-weights.js` din 60.000 de exemple procedurale cu muchii, benzi, intersecții și discuri, cu sămânța 12122026. Scriptul `train-detail.js` reduce mostre de 6 × 6 la 3 × 3 și învață prin regresie regularizată diferențele pentru cei patru subpixeli centrali. Direcția contrastului selectează una dintre cinci regresii cu 32 de coeficienți fiecare. Fără fotografii, date externe, ponderi preantrenate sau biblioteci noi. Testele compară eroarea cu interpolarea biliniară pe alte exemple procedurale. Rezultatul nu măsoară fidelitatea pe filmări reale.
 - **Continuitate și arhivă**. Agenți Codex cu GPT-6.3 Astra au creat din cerințele proiectului verificarea temporală, preluarea cadrelor noi, confirmarea ultimei scrieri și teste Node sintetice. Coordonatorul a verificat integrarea locală în Chrome. Fără dependențe sau date externe suplimentare.
 - **Evaluare externă**. Instrumentul independent folosește Python 3.13.2. Probele de interfață folosesc Playwright 1.65.2 (Apache-2.0) și Google Chrome 158.0.8127.108. O imagine sintetică independentă a fost generată cu OpenAI ImageGen pentru a verifica traseul video și camera virtuală. FFmpeg 9.0.1 a fost folosit pentru pregătirea probelor locale. Înregistrările, imaginile, adnotările independente și rezultatele nu se livrează în Git.
 - Pentru o explorare separată a limitelor de vizibilitate au fost consultate filmări Beach, Please! 2025 de la [FocusPress](https://focuspress.ro/video-young-thug-yeat-si-swae-lee-au-aprins-atmosfera-in-prima-zi-de-beach-please-2025/), [Rețete și Vedete](https://retetesivedete.ro/spectacole-si-evenimente/tzanca-uraganu-a-ajuns-de-rasul-internetului-la-festivalul-beach-please-s-au-adunat-sutiene-pe-scena) și [Trăiește Muzica](https://traiestemuzica.ro/special/cum-a-fost-la-beach-please-2025/). Nu avem o licență confirmată de redistribuire. Filmările sunt excluse din produs, demonstrație, antrenare și evaluarea oficială. Nu au adnotări independente care să permită estimarea ratelor reale de eroare.
 
-[Termeni](GLOSSARY.md) · [Regula gestului](docs/adr/0002-gestul-la-cap.md) · [Claritate](docs/adr/0003-claritate.md) · [Arhivare](docs/adr/0004-probe-laptop.md) · [Probă fără semnal](docs/adr/0005-proba-fara-semnal.md)
+[Termeni](GLOSSARY.md) · [Regula gestului](docs/adr/0002-gestul-la-cap.md) · [Claritate](docs/adr/0003-claritate.md) · [Arhivare](docs/adr/0004-probe-laptop.md) · [Probă fără semnal](docs/adr/0005-proba-fara-semnal.md) · [Două fotografii](docs/adr/0006-doua-fotografii.md)
