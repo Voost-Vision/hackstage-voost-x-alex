@@ -6,6 +6,7 @@
 - **Mâini live** — marcaje temporare pe monitor pentru brațe și degete. „Pumn”, „Palmă deschisă” și „Mână” descriu imaginea și nu declanșează semnalări.
 - **Marcaj manual** — momentul din înregistrare când apeși „Am făcut X”, chiar dacă detectorul nu semnalează nimic. Este o indicație pentru revizuirea filmării și se păstrează separat de semnalări.
 - **Zoom digital** — decupajul de 1–12× ales din sursă pentru analiză și afișare.
+- **Analiză X** — dimensiunea în pixeli a imaginii primite de modelul de postură. Poate diferi de dimensiunea sursei și de cea a monitorului.
 - **Claritate** — intensitatea 0–100 a filtrului live și a estimării AI pe cadru fix. Afectează numai imaginea de verificare.
 - **Probă** — o rulare pornită în aplicație, până la final, oprire, resetare sau schimbarea sursei.
 - **Arhivă locală** — jurnalul unei probe și, în funcție de sursă, fișierul original sau înregistrarea camerei fără microfon. Rămâne în directorul de pe laptop.

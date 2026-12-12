@@ -24,6 +24,15 @@ La prima instalare ai nevoie de internet. Comanda `npm run setup` descarcă mode
 3. **Video local**. Selectează o probă proprie în format compatibil cu browserul. Apasă „Pornește”. Browserul analizează local fișierul. Pentru măsurători folosește viteza normală, pagina vizibilă și o rulare completă, fără pauze.
 4. **De verificat**. Deschide o semnalare, verifică poziția brațelor și închide-o ca posibilă confuzie sau după verificare. Acțiunile sunt locale. Exportul JSON anonim conține sursa, starea, durata și evenimentele, fără cadre. Schimbarea sursei ori resetarea șterge lista curentă din interfață, păstrând arhiva de pe disc.
 
+### La ce rezoluție se analizează X-ul
+
+În **Cameră** și **Video local**, compară **Sursă** sau **Decupaj** cu **Analiză X**. Prima dimensiune arată pixelii disponibili, a doua arată intrarea în modelul Pose. Ambele moduri pornesc de la dimensiunea reală, până la 3840 × 2160 px sau 2160 × 3840 px în portret. O sursă de 1280 × 720 px rămâne la această rezoluție. Un decupaj mai mic nu se mărește pentru analiză.
+
+- **Automată** este opțiunea inițială. Dacă cel puțin 6 din ultimele 8 analize X depășesc 125 ms fiecare, latura lungă coboară la următoarea treaptă mai mică, 1920 sau 1280 px. Fiecare treaptă cere 8 măsurători noi. Schimbarea sursei, modului, încadrării sau orientării imaginii reia dimensionarea.
+- **Sursă · max. 4K** păstrează rezoluția inițială chiar dacă analiza încetinește. O intrare mai mare nu garantează detecții mai bune.
+
+Monitorul și copia folosită pentru afișarea degetelor au latura lungă de cel mult 960 px. Schimbarea rezoluției de analiză păstrează pozițiile pe monitor și cronometrul gestului. În jurnal, `analysis_mode`, `analysis_width` și `analysis_height` apar în `settings` și la fiecare semnalare. Dimensiunile sunt `null` până la primul cadru disponibil.
+
 ### Cum verifici mâinile în timp real
 
 În **Cameră** și **Video local**, opțiunea **Mâini live** este bifată inițial. După pornire, ridică o palmă și strânge pumnul fără să formezi un X. Verifică dacă punctele turcoaz urmăresc degetele și dacă lângă mână apare **Palmă deschisă** sau **Pumn**. **Mână** înseamnă că gestul este diferit sau incert. Poți vedea cel mult două mâini. Liniile albastre leagă umărul, cotul și încheietura numai când toate trei sunt vizibile suficient de clar în aceeași postură. Mâinile sunt desenate independent, fără atribuire unei persoane.
@@ -82,7 +91,7 @@ Camera solicită rezoluție mare și modul nativ. Dacă dispozitivul respinge ce
 
 Apasă **Clarifică zona AI 2×** sau deschide o semnalare și alege **Clarifică semnalul AI 2×**. Comută între original și estimare pentru același cadru fix, fără liniile desenate de detector. Intensitatea aleasă la deschidere combină interpolarea biliniară (0) cu rezultatul modelului local (100). La semnalare se folosește zona din jurul brațelor de la momentul semnalului. Pentru viteză, latura mare a imaginii de intrare este limitată la 512 px. Timpul afișat în milisecunde măsoară calculul în Web Worker, fără pornirea acestuia și afișare. Monitorizarea continuă în timpul comparației dacă sursa rulează. Închiderea comparației anulează calculul în curs.
 
-Imaginea 2× este **o estimare**. Poate accentua zgomotul sau introduce contururi greșite. Verifică originalul. Modelul de gest primește exclusiv decupajul video redimensionat obișnuit, pe o suprafață separată de afișaj. Filtrul, estimarea și marcajele nu intră în detecție, în original sau în sursa înregistrată. Exportul anonim și `window.voostExport()` păstrează formatul inițial.
+Imaginea 2× este **o estimare**. Poate accentua zgomotul sau introduce contururi greșite. Verifică originalul. Modelul Pose primește direct cadrul video sau un decupaj extras din el la rezoluția de analiză. Filtrul, estimarea și marcajele nu intră în detecție, în original sau în sursa înregistrată. Exportul anonim și `window.voostExport()` păstrează formatul inițial.
 
 ## Limite
 
