@@ -13,10 +13,17 @@ async function createPose(options) {
   return PoseLandmarker.createFromOptions(files,options);
 }
 
-class HeavyUnavailable extends Error {}
+class GPUUnavailable extends Error {}
 
-// Same pinned Pose Landmarker Heavy v1 as setup:heavy. Verify the bytes actually served.
-const heavySHA256 = '64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b';
+// Pose Landmarker float16 v1. The two close-up modes verify the bytes actually served.
+const heavyModel = {
+  name:'Heavy', path:'./pose-heavy.task', missing:'Lipsește pose-heavy.task. Rulează npm run setup:heavy.',
+  sha256:'64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b',
+};
+const fullModel = {
+  name:'Full', path:'/pose-full.task', missing:'Lipsește pose-full.task.',
+  sha256:'4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad',
+};
 
 function localLaptop() {
   const {protocol,hostname} = new URL(location.href);
@@ -25,89 +32,141 @@ function localLaptop() {
   return protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1') && !mobile;
 }
 
-async function heavyModel(automatic) {
-  if (automatic && !globalThis.crypto?.subtle?.digest) {
-    throw new HeavyUnavailable('Browserul nu poate verifica amprenta SHA-256 a modelului Heavy.');
+async function gpuModel({name,path,missing,sha256},verify) {
+  if (verify && !globalThis.crypto?.subtle?.digest) {
+    throw new GPUUnavailable('Browserul nu poate verifica amprenta SHA-256 a modelului '+name+'.');
   }
-  const response = await fetch(new URL('./pose-heavy.task',location.href),
+  const response = await fetch(new URL(path,location.href),
     {mode:'same-origin',redirect:'error',cache:'no-store'});
-  if (!response.ok) throw new HeavyUnavailable(response.status === 404
-    ? 'Lipsește pose-heavy.task. Rulează npm run setup:heavy.'
-    : 'Fișierul Heavy nu este disponibil local.');
+  if (!response.ok) throw new GPUUnavailable(response.status === 404
+    ? missing : 'Fișierul '+name+' nu este disponibil local.');
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (automatic) {
+  if (verify) {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
     const hash = Array.from(digest,byte => byte.toString(16).padStart(2,'0')).join('');
-    if (hash !== heavySHA256) throw new HeavyUnavailable('Amprenta SHA-256 a modelului Heavy diferă.');
+    if (hash !== sha256) throw new GPUUnavailable('Amprenta SHA-256 a modelului '+name+' diferă.');
   }
   return bytes;
 }
 
+// Only Full sees this surface. The source is already the chosen analysis crop and size.
+function reflectedFrame(frame,context) {
+  const width = frame.videoWidth ?? frame.width, height = frame.videoHeight ?? frame.height;
+  if (!(width>0 && height>0) || context.isContextLost?.()) throw Error('Canvas 2D');
+  const {canvas} = context;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  // Resizing resets the transform. Replace even transparent pixels on every frame.
+  context.setTransform(-1,0,0,1,width,0);
+  context.globalCompositeOperation = 'copy';
+  context.drawImage(frame,0,0,width,height);
+  return canvas;
+}
+
+// Pose indices in the original view. The nose stays central, each eye has three points.
+const opposite = [
+  0, 4,5,6, 1,2,3, 8,7, 10,9,
+  12,11, 14,13, 16,15, 18,17, 20,19, 22,21,
+  24,23, 26,25, 28,27, 30,29, 32,31,
+];
+
+function originalView(points) {
+  const result = new Array(points.length);
+  points.forEach((p,i) => {
+    // Keep out-of-frame coordinates outside and confidence attached to the same joint.
+    result[opposite[i] ?? i] = p && {...p,x:Number.isFinite(p.x) ? 1-p.x : NaN};
+  });
+  return result;
+}
+
 const laptopFocus = {numPoses:1,minPoseDetectionConfidence:.32};
 
+function checkGPU(gl,focus,name) {
+  const info = gl?.getExtension('WEBGL_debug_renderer_info');
+  const renderer = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+  const software = /swiftshader|llvmpipe|softpipe|software|basic render|warp|swrast|lavapipe/i.test(renderer);
+  const hardware = /nvidia|radeon|amd|intel|apple|adreno|mali|powervr/i.test(renderer);
+  if (!gl || gl.isContextLost() || software || (focus && !hardware)) {
+    throw new GPUUnavailable(name+' GPU necesită WebGL 2 cu accelerare hardware.');
+  }
+}
+
 export async function makeCameraModel(maxPeople=4, variant='lite', create=createPose) {
-  const automatic = variant === 'auto';
+  const full = variant === 'full', focus = variant === 'auto' || full;
+  if (full && !localLaptop()) throw new GPUUnavailable('Full GPU este disponibil doar pe laptopul local.');
+  const model = full ? fullModel : heavyModel;
   const options = {
     runningMode:'VIDEO',
-    ...(automatic ? laptopFocus : {numPoses:maxPeople,minPoseDetectionConfidence:.5}),
+    ...(focus ? laptopFocus : {numPoses:maxPeople,minPoseDetectionConfidence:.5}),
     minPosePresenceConfidence:.5,minTrackingConfidence:.5,
   };
-  let gl;
-  if (automatic || variant === 'heavy') {
-    // Keep Pose textures separate from the display filter and the analysis pixels.
-    options.canvas = document.createElement('canvas');
-    gl = options.canvas.getContext('webgl2', {failIfMajorPerformanceCaveat:true});
-    const info = gl?.getExtension('WEBGL_debug_renderer_info');
-    const renderer = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
-    const software = /swiftshader|llvmpipe|softpipe|software|basic render|warp|swrast|lavapipe/i.test(renderer);
-    const hardware = /nvidia|radeon|amd|intel|apple|adreno|mali|powervr/i.test(renderer);
-    if (!gl || gl.isContextLost() || software || (automatic && !hardware)) {
-      throw new HeavyUnavailable('Heavy GPU necesită WebGL 2 cu accelerare hardware.');
-    }
-    const modelAssetBuffer = await heavyModel(automatic);
-    options.baseOptions = {modelAssetBuffer,delegate:'GPU'};
-  } else {
-    options.baseOptions = {modelAssetPath:new URL('./pose.task',location.href).href,delegate:'CPU'};
-  }
-  const api = await create(options);
+  let gl, api, mirror, stamp=-1;
   function close() {
-    try { api.close(); } catch { /* A lost context must not block stopping the source. */ }
+    try { api?.close(); } catch { /* A lost context must not block stopping the source. */ }
+    if (mirror) mirror.canvas.width = mirror.canvas.height = 0;
+    if (full && gl) {
+      try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* Already lost. */ }
+    }
   }
-  let stamp=-1;
-  if (gl) {
-    // Compile the GPU pipeline before play(), without sampling or advancing the video.
-    try {
+  try {
+    if (focus || variant === 'heavy') {
+      // Keep Pose textures separate from the display filter and the analysis pixels.
+      options.canvas = document.createElement('canvas');
+      gl = options.canvas.getContext('webgl2', {failIfMajorPerformanceCaveat:true});
+      checkGPU(gl,focus,model.name);
+      const modelAssetBuffer = await gpuModel(model,focus);
+      options.baseOptions = {modelAssetBuffer,delegate:'GPU'};
+    } else {
+      options.baseOptions = {modelAssetPath:new URL('./pose.task',location.href).href,delegate:'CPU'};
+    }
+    api = await create(options);
+    if (gl) {
+      // Compile before play(), then reuse the private blank surface for Full.
       const blank = document.createElement('canvas').getContext('2d');
+      if (full) {
+        if (!blank?.canvas || !blank.setTransform || !blank.drawImage || blank.isContextLost?.()) {
+          throw new GPUUnavailable('Full GPU necesită Canvas 2D.');
+        }
+        mirror = blank;
+      }
       if (blank && !gl.isContextLost()) {
         blank.canvas.width = blank.canvas.height = 256;
         api.detectForVideo(blank.canvas,++stamp);
       }
-      if (gl.isContextLost()) throw new HeavyUnavailable('Heavy GPU a pierdut contextul WebGL la pornire.');
-    } catch (error) {
-      close();
-      throw error;
+      if (gl.isContextLost()) throw new GPUUnavailable(model.name+' GPU a pierdut contextul WebGL la pornire.');
     }
+  } catch (error) {
+    close();
+    throw error;
   }
   return {
-    variant:gl ? 'heavy' : 'lite', focus:automatic, close,
+    variant:full ? 'full' : gl ? 'heavy' : 'lite', focus, close,
     run(frame,time,monitor=frame){
       if (gl?.isContextLost()) throw Error('WebGL');
       stamp=Math.max(stamp+1,Math.round(time*1000));
-      const {landmarks}=api.detectForVideo(frame,stamp);
-      return poseResult(landmarks,monitor);
+      const input = mirror ? reflectedFrame(frame,mirror) : frame;
+      const {landmarks}=api.detectForVideo(input,stamp);
+      if (full && gl.isContextLost()) throw Error('WebGL');
+      return poseResult(mirror ? landmarks.map(originalView) : landmarks,monitor);
     },
   };
 }
 
-const labels = {auto:'Automat · laptop', lite:'Lite CPU', heavy:'Heavy GPU'};
-const focusHint = 'Prim-plan · 1 persoană. Pentru grup, alege „Heavy GPU · grup”.';
+const labels = {auto:'Automat · laptop', lite:'Lite CPU', heavy:'Heavy GPU', full:'Full GPU'};
+const closeUp = 'Prim-plan · 1 persoană';
+const focusHint = closeUp+'. Pentru grup, alege „Heavy GPU · grup”.';
 
 export class PoseControl {
   constructor(select, status, create=createPose) {
     this.select = select;
     this.status = status;
     this.create = create;
-    this.automatic = Array.from(select.options ?? []).some(option => option.value === 'auto') && localLaptop();
+    const options = Array.from(select.options ?? []);
+    const full = options.find(option => option.value === 'full');
+    const hasAuto = options.some(option => option.value === 'auto');
+    const laptop = (hasAuto || !!full) && localLaptop();
+    if (full && !laptop) full.hidden = full.disabled = true;
+    this.automatic = hasAuto && laptop;
     select.value = this.automatic ? 'auto' : 'lite';
     select.onchange = () => this.setState('ready');
   }
@@ -115,13 +174,16 @@ export class PoseControl {
   setState(phase) {
     if (phase === 'ready') this.warning = '';
     this.select.disabled = phase === 'loading' || Boolean(this.model);
-    const label = labels[this.model?.variant ?? this.select.value];
-    const scope = this.model ? ' · '+(this.model.focus ? focusHint : 'max. 4 persoane') : '';
+    const variant = this.model?.variant ?? this.select.value;
+    const label = labels[variant];
+    const hint = variant === 'full' ? closeUp : focusHint;
+    const scope = this.model ? ' · '+(this.model.focus ? hint : 'max. 4 persoane') : '';
     const message = phase === 'loading' ? 'Pregătire · '+label
-      : phase === 'playing' && this.model ? 'Activ · '+label+(this.model.variant === 'heavy' ? ' prin MediaPipe' : '')+scope
+      : phase === 'playing' && this.model ? 'Activ · '+label+(variant === 'lite' ? '' : ' prin MediaPipe')+scope
       : phase === 'paused' ? 'Pauză · '+label+scope
       : phase === 'stopped' ? 'Oprit' : phase === 'finished' ? 'Redare încheiată'
       : this.select.value === 'heavy' ? 'Experimental · necesită WebGL 2'
+      : this.select.value === 'full' ? closeUp
       : this.select.value === 'auto' && this.automatic ? focusHint : 'În așteptare';
     this.status.dataset.warn = String(Boolean(this.warning));
     this.status.textContent = this.warning ? message+' · '+this.warning : message;
@@ -131,14 +193,14 @@ export class PoseControl {
     if (this.model) return;
     let loaded;
     const mode = this.select.value;
-    if (mode === 'heavy' || (mode === 'auto' && this.automatic)) {
+    if (mode === 'full' || mode === 'heavy' || (mode === 'auto' && this.automatic)) {
       try {
         loaded = await makeCameraModel(4,mode,this.create);
       } catch (error) {
         if (!current()) return;
-        if (mode === 'heavy') this.select.value = 'lite';
-        this.warning = error instanceof HeavyUnavailable ? error.message
-          : 'Heavy GPU nu a pornit. Verifică modelul și compatibilitatea GPU.';
+        if (mode !== 'auto') this.select.value = 'lite';
+        this.warning = error instanceof GPUUnavailable ? error.message
+          : labels[mode === 'auto' ? 'heavy' : mode]+' nu a pornit. Verifică modelul și compatibilitatea GPU.';
         this.setState('loading');
       }
     }
@@ -159,9 +221,11 @@ export class PoseControl {
       return this.model.run(frame,time,monitor);
     } catch (error) {
       // Do not mix two trackers in a hold already in progress.
-      if (this.model.variant === 'heavy') {
+      const {variant} = this.model;
+      if (variant === 'heavy' || variant === 'full') {
         this.select.value = 'lite';
-        this.warning = 'Heavy GPU s-a oprit. Repornește proba cu Lite CPU.';
+        this.warning = labels[variant]+' s-a oprit. Repornește proba cu Lite CPU.';
+        if (variant === 'full') this.close();
       }
       throw error;
     }

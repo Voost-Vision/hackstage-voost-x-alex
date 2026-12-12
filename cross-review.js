@@ -83,26 +83,84 @@ export function pairedArms(poses,hands,width,height,diagnostic={}) {
 // crossing, even if gloves, sleeves and fingers become visible in turn.
 export class ReviewEpisodes {
   constructor() { this.reset(); }
-  reset() { this.shown=[]; }
-  observe(ms,points,trigger,automatic=false) {
-    this.shown=this.shown.filter(row=>ms-row.ms<=850);
-    if (!points) return false;
-    const center=midpoint(points[0],points[1]);
-    const size=Math.max(distance(points[0],points[1]),distance(points[2],points[3]));
-    const known=this.shown.find(r=>distance(center,r.center)<.35*Math.min(r.size,size));
-    if (known) {
-      if (automatic) {
-        known.card?.remove();
-        known.card=null;
+  reset() { this.tracks=[]; }
+
+  track(ms,center,size,available=this.tracks) {
+    let best, gap=Infinity;
+    for (const row of available) {
+      const d=distance(center,row.center);
+      if (d<gap && d<.35*Math.min(row.size,size) && Math.abs(Math.log(size/row.size))<.35) {
+        best=row;
+        gap=d;
       }
-      // The worker can finish after the next synchronous Pose observation.
-      if (ms>=known.ms) Object.assign(known,{ms,center,size});
-      return false;
     }
-    if (!trigger && !automatic) return false;
-    const episode={ms,center,size};
-    this.shown.push(episode);
-    return automatic ? false : episode;
+    if (!best) {
+      best={ms,center,size,episode:{}};
+      this.tracks.push(best);
+    } else if (ms>=best.ms) Object.assign(best,{ms,center,size});
+    return best;
+  }
+
+  // Only maintain continuity here. An intersection alone cannot start a
+  // hold, contribute time to a detector, or produce any kind of card.
+  crossed([e,f,u,v],base) {
+    if (!e || !f || !u || !v || Math.max(u[1],v[1])>=base) return false;
+    const a=sub(u,e), b=sub(v,f), c=sub(f,e), d=det(a,b);
+    if (!d) return false;
+    const h=det(c,b)/d, k=det(c,a)/d;
+    return h>0 && h<1 && k>0 && k<1 && e[1]+h*a[1]<base;
+  }
+
+  frame(ms,landmarks,{width,height},result) {
+    this.tracks=this.tracks.filter(row=>ms-row.ms<=850);
+    const available=new Set(this.tracks), bodies=[];
+    for (const pose of landmarks) {
+      const [a,b,...arms]=[11,12,13,14,15,16].map(i=>
+        visible(pose?.[i],.45) ? [pose[i].x*width,pose[i].y*height] : null);
+      const span=a && b && distance(a,b);
+      if (!span) continue;
+      const row=this.track(ms,midpoint(a,b),span,available);
+      available.delete(row);
+      if (this.crossed(arms,row.center[1])) row.episode.rest=undefined;
+      else {
+        row.episode.rest ??= ms;
+        if (ms-row.episode.rest>=850) row.episode={};
+      }
+      // Capture the episode, not the current occupant of this position.
+      // A late worker reply must never release or replace a newer gesture.
+      bodies.push({elbows:arms.slice(0,2),episode:row.episode});
+    }
+    // Both review methods and Pose use these exact same monitor elbows.
+    const review=(points,trigger,automatic=false)=>{
+      if (!points) return false;
+      const body=bodies.find(({elbows})=>elbows.every((p,i)=>p && distance(p,points[i])<1e-6));
+      return this.observe(ms,points,trigger,automatic,body?.episode);
+    };
+    const events=result.events.filter(({points})=>review(points,false,true));
+    for (const {points} of result.active) review(points,false);
+    return {events,review};
+  }
+
+  observe(ms,points,trigger,automatic=false,episode) {
+    if (!points) return false;
+    if (!episode) {
+      this.tracks=this.tracks.filter(row=>ms-row.ms<=850);
+      const center=midpoint(points[0],points[1]);
+      const size=Math.max(distance(points[0],points[1]),distance(points[2],points[3]));
+      episode=this.track(ms,center,size).episode;
+    }
+    // Only evidence captured during the apparent rest may interrupt it.
+    if (episode.rest!==undefined && ms>=episode.rest) episode.rest=undefined;
+    if (episode.automatic) return false;
+    if (automatic) {
+      episode.card?.remove();
+      episode.card=null;
+      episode.automatic=true;
+      return true;
+    }
+    if (!trigger || episode.hinted) return false;
+    episode.hinted=true;
+    return episode;
   }
 }
 
@@ -123,20 +181,22 @@ export class CrossReview {
   }
   observe(poses,hands,width,height,time,primary=false) {
     if (!Number.isFinite(time)) { this.reset(); return null; }
-    if (time<=this.end) this.reset();
+    this.activePoints=null;
+    if (time<=this.end) return null;
     const step=time-this.end;
     const limit=Math.min(.45,Math.max(.25,1.5*this.interval));
     this.interval=step<=.45+1e-9 ? step : 0;
     this.end=time;
-    this.activePoints=null;
+    // The worker can skip every frame of a release. Rearm on the next
+    // sample too; the per-body episode still owns any existing card.
+    const elapsed=time-(this.last?.time??-Infinity);
+    if (elapsed+1e-9>=.85) this.latched=false;
     const agree=handEvidence(poses,hands,width,height);
     const strict=this.agreement.observe(agree,time);
     const diagnostic={};
     const p=pairedArms(poses,hands,width,height,diagnostic);
     if (primary) this.latched=true;
     if (!p && !strict.active.length) {
-      const elapsed=time-(this.last?.time??-Infinity);
-      if (elapsed>.85) this.latched=false;
       // Elbows can disappear behind the crossing. If BOTH observed hands
       // stay at the same unique locations, pause briefly, never counting
       // the obscured interval. Release or ambiguous ownership resets it.

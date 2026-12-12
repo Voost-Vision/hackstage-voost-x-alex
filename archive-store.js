@@ -3,6 +3,7 @@ import {lstat, mkdir, open, realpath, rename, statfs, unlink} from 'node:fs/prom
 import {homedir} from 'node:os';
 import {isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {diagnosticLimit} from './archive.js';
 
 const repo = fileURLToPath(new URL('.', import.meta.url));
 const reserve = 128 * 1024 * 1024;
@@ -71,11 +72,47 @@ async function readBody(req, binary) {
   catch { throw new Failure(400,'json'); }
 }
 
+const count = (n,max)=>Number.isSafeInteger(n) && n>=0 && n<=max;
+function exact(value,keys) {
+  check(value && typeof value==='object' && !Array.isArray(value) &&
+    Object.keys(value).length===keys.length && keys.every(key=>Object.hasOwn(value,key)));
+}
+
+function validateDiagnostics(report) {
+  const {diagnostics:data,recording_duration_ms:duration=Number.MAX_SAFE_INTEGER} = report;
+  check(report.source==='camera' && typeof report.recording_started_at==='string' &&
+    count(duration,Number.MAX_SAFE_INTEGER));
+  exact(data,['pose_model','fallback_from','first_frame_recording_ms','seconds','truncated']);
+  const {pose_model:model,fallback_from:fallback,first_frame_recording_ms:first,seconds,truncated} = data;
+  check([null,'lite-cpu','heavy-gpu','full-gpu','dual-gpu'].includes(model));
+  check(fallback===null ||
+    (fallback==='dual-gpu' && ['heavy-gpu','full-gpu','lite-cpu'].includes(model)) ||
+    (model==='lite-cpu' && ['heavy-gpu','full-gpu'].includes(fallback)));
+  check(Array.isArray(seconds) && seconds.length<=diagnosticLimit && typeof truncated==='boolean' &&
+    (!truncated || seconds.length===diagnosticLimit));
+  check(seconds.length ? model && count(first,duration) : first===null);
+  let previous = -1;
+  for (const row of seconds) {
+    exact(row,['recording_second','frames','x_active','max_hold_ms','approximate']);
+    const {recording_second:s,frames,x_active:active,max_hold_ms:held,approximate:a} = row;
+    check(count(s,Math.floor(duration/1000)) && s>previous && (previous>=0 || s===Math.floor(first/1000)));
+    previous = s;
+    check(count(frames,60) && frames>0 && count(active,frames) &&
+      count(held,active ? Math.min(duration,(s+1)*1000) : 0));
+    exact(a,['no_pose','multiple_poses','elbow_low','wrist_low','geometry_inactive','unvalidated']);
+    check(Object.values(a).every(n=>count(n,frames)));
+    // Both joints can be below the minimum in the same inactive frame.
+    const low = frames-active-a.no_pose-a.multiple_poses-a.geometry_inactive-a.unvalidated;
+    check(Math.max(a.elbow_low,a.wrist_low)<=low && low<=a.elbow_low+a.wrist_low);
+  }
+}
+
 function validate(report) {
   check(report && ['camera','video','demo'].includes(report.source));
   check(['complete','interrupted'].includes(report.status) && Number.isSafeInteger(report.duration_ms) &&
     report.duration_ms >= 0 && Array.isArray(report.events) && Array.isArray(report.errors) &&
     Array.isArray(report.settings) && report.settings.length > 0);
+  if (Object.hasOwn(report,'diagnostics')) validateDiagnostics(report);
 }
 
 async function append(session, offset, data) {

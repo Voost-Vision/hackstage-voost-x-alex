@@ -1,5 +1,9 @@
 const chunkSize = 2 * 1024 * 1024;
 const pendingLimit = 32 * 1024 * 1024;
+export const diagnosticLimit = 1800; // nonempty REC seconds, independent of clip length
+const poseLabels = new Map([
+  ['lite','lite-cpu'], ['heavy','heavy-gpu'], ['full','full-gpu'], ['dual','dual-gpu'],
+]);
 const stamp = () => new Date().toISOString();
 const reasons = {
   space:'Spațiu insuficient pe disc', directory:'Director de arhivă indisponibil',
@@ -13,15 +17,25 @@ export function isLaptop(origin, port = '8796') {
 
 async function post(path, value, offset) {
   const binary = offset !== undefined;
+  const optional = !binary && value.report?.diagnostics;
+  function legacy() {
+    const {diagnostics,...report} = value.report;
+    return post(path,{...value,report});
+  }
+  const body = binary ? value : JSON.stringify(value);
+  if (optional && new Blob([body]).size>1024*1024) return legacy();
   const headers = {'X-Voost-Archive':'1','Content-Type':binary?'application/octet-stream':'application/json'};
   if (binary) headers['X-Offset'] = String(offset);
   const response = await fetch('/api/tests'+path, {
-    method:'POST',headers,body:binary?value:JSON.stringify(value),mode:'same-origin',redirect:'error',
+    method:'POST',headers,body,mode:'same-origin',redirect:'error',
     // Keep Origin on local POSTs in WebKit. No referrer is sent off-origin.
     referrerPolicy:'same-origin',
     signal:AbortSignal.timeout(30000),
   });
   const result = await response.json();
+  // Only retry a definite schema rejection, before any write. Never replay
+  // a media fragment or a request whose outcome is unknown.
+  if (optional && response.status===400 && result.error==='invalid') return legacy();
   if (!response.ok) throw Error(reasons[result.error] || 'Cerere de arhivare refuzată');
   return result;
 }
@@ -35,6 +49,24 @@ function recordingType() {
   try {
     return ['video/webm','video/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
   } catch { return undefined; }
+}
+
+// Only inactive, single-pose frames can suggest a joint problem. The two
+// counts can overlap. Only check Pose's lower confidence bound here.
+// Neither landmarks nor detector tracks are retained.
+function approximateIssue(counts,landmarks,visible) {
+  if (!landmarks.length) counts.no_pose++;
+  else if (landmarks.length>1) counts.multiple_poses++;
+  else if (visible) counts.geometry_inactive++;
+  else {
+    const low = point=>!(point?.visibility>=.62 && (point.presence??1)>=.62);
+    const pose = landmarks[0] ?? [];
+    const elbow = low(pose[13]) || low(pose[14]);
+    const wrist = low(pose[15]) || low(pose[16]);
+    if (elbow) counts.elbow_low++;
+    if (wrist) counts.wrist_low++;
+    if (!elbow && !wrist) counts.unvalidated++;
+  }
 }
 
 function allowDismiss(row) {
@@ -183,6 +215,8 @@ export class ArchiveRun {
       this.recorder = recorder;
       this.recordStart = performance.now();
       this.report.recording_started_at = stamp();
+      this.report.diagnostics = {pose_model:null,fallback_from:null,first_frame_recording_ms:null,
+        seconds:[],truncated:false};
       this.report.mime = recorder.mimeType;
       // Each recording protects its own final write, even across a source change.
       const warn = event => {
@@ -201,6 +235,42 @@ export class ArchiveRun {
   get recordingMs() {
     if (!this.recorder) return null;
     return this.report.recording_duration_ms ?? Math.round(performance.now()-this.recordStart);
+  }
+  poseModel(variant,fallback,selected) {
+    const data = this.report.diagnostics;
+    if (!this.recording || !data || data.pose_model) return;
+    // The loaded variant identifies the model. Auto requests Heavy + Full on GPU.
+    const model = poseLabels.get(variant);
+    if (!model || (selected==='full' && variant==='heavy')) return;
+    data.pose_model = model;
+    if (!fallback || variant==='dual') return;
+    if (selected==='auto') data.fallback_from = 'dual-gpu';
+    // The original Heavy control resets the selector to Lite after a failed load.
+    else if (variant==='lite') data.fallback_from = selected==='full' ? 'full-gpu' : 'heavy-gpu';
+  }
+  analyzed(started,landmarks,{active,visible}) {
+    if (!this.recording) return;
+    const data = this.report.diagnostics;
+    if (!data?.pose_model) return; // Keep REC and the journal valid even for an unknown variant.
+    // Use sample time. Missing seconds before truncation had no samples.
+    // A hold may have begun in an earlier second.
+    const ms = Math.round(started-this.recordStart);
+    const second = Math.floor(ms/1000);
+    let row = data.seconds.at(-1);
+    if (row?.recording_second!==second) {
+      if (data.seconds.length>=diagnosticLimit) {
+        data.truncated = true;
+        return;
+      }
+      data.first_frame_recording_ms ??= ms;
+      row = {recording_second:second,frames:0,x_active:0,max_hold_ms:0,approximate:{
+        no_pose:0,multiple_poses:0,elbow_low:0,wrist_low:0,geometry_inactive:0,unvalidated:0}};
+      data.seconds.push(row);
+    }
+    row.frames++;
+    if (!active.length) return approximateIssue(row.approximate,landmarks,visible);
+    row.x_active++;
+    for (const {held} of active) row.max_hold_ms = Math.max(row.max_hold_ms,Math.round(held*1000));
   }
   markX() {
     if (!this.recording) return null;

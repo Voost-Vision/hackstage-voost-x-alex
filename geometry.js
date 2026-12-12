@@ -101,9 +101,15 @@ export function features({crown, span, shoulders, arms, upperLinks, inferredHead
   const vector = [interior,angle,spread,up,gap,offset,clearance,ratio,2*aboveShoulders,
     Math.abs(a[1]-b[1]),2*Math.min(u[0],-v[0])].map(clamp);
 
-  // The crossing must be in the head band or above it, clear of the chest.
+  // The crown is offset vertically in the image (.35 span from the eyes,
+  // .39 from the ears). Project the nominal eye offset onto the shoulder
+  // normal and allow .20 span below it. A covered face supplies no such
+  // measurement: use the nominal .8 - .55 shoulder lift, not a chin point.
+  const faceMargin = inferredHead ? aboveShoulders-.25 : clearance+(.35*cosine+.20)*span/s;
+  // Keep the edge inclusive under roundoff from projection and reflection.
+  const atFace = faceMargin >= -1e-9;
   // Allow projected upper arms to shorten when the elbows point forward.
-  const candidate = interior > .12 && angle > .52 && up > .16 &&
+  const candidate = atFace && interior > .12 && angle > .52 && up > .16 &&
     clearance >= -.62 && clearance < .85 && aboveShoulders > .13 &&
     offset < (partial || inferredHead ? .16 : .25) && elbowLift > -1.02 && wristLift > -.5 &&
     Math.abs(a[1]-b[1]) < .40 && Math.abs(u[1]-v[1]) < .45 &&

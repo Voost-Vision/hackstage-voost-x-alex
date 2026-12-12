@@ -118,6 +118,10 @@ function supportsEstimate(body,arms,read) {
   });
 }
 
+// Keep rejected joints available to the detector for this frame only.
+// Callers still see just the independent poses, even for an empty result.
+const frameEstimates = new WeakMap();
+
 export function fromLandmarks(landmarks,w,h) {
   const poses = [];
   for (const pose of landmarks) {
@@ -147,7 +151,9 @@ export function fromLandmarks(landmarks,w,h) {
     poses.push({...head,shoulders,arms,hips,hands,multiple:landmarks.length>1,claims:[13,14,15,16].map(i => read(i)),
       shoulderClaims:[read(11),read(12)]});
   }
-  return independentPoses(poses);
+  const accepted = independentPoses(poses);
+  if (accepted.length!==poses.length) frameEstimates.set(accepted,poses);
+  return accepted;
 }
 
 // Check each available forearm before discarding incomplete estimates.
@@ -177,12 +183,48 @@ function conflicts(a,b) {
   }));
 }
 
-function independentPoses(poses) {
+function independentPoses(poses,ignoreFingers=false) {
   return poses.filter((p,i) => p.crown?.[1]>0 && p.span>0 &&
     p.arms?.length===4 && p.arms.every(Boolean) &&
     (p.shoulders?.every(Boolean) || p.upperLinks?.every(Boolean)) &&
-    connectedBody(p) &&
+    connectedBody(ignoreFingers ? {...p,hands:undefined} : p) &&
     !poses.some((q,j) => i!==j && conflicts(p,q)));
+}
+
+function describe(p) {
+  return {points:p.arms,shoulders:p.shoulders,f:features(p)};
+}
+
+// Only for retaining a displayed signal. The segment intersection must
+// remain inside both forearms, above the chest, with separated wrists.
+// Small changes in centring or spread can fail the stricter candidate gate.
+function stillCrossed(f) {
+  const [inside,angle,spread,rise,gap,offset,clearance,ratio,height]=f.vector;
+  return !f.partial && inside>.10 && angle>.40 && spread>.12 && rise>.12 &&
+    gap>.20 && offset<.30 && clearance>=-.62 && clearance<.85 && ratio>.40 && height>.26;
+}
+
+// Compare each chain on its original side after removing translation
+// and scale. Never let a nearby shoulder centre alone refresh a latch.
+function sameBody({f,shoulders,points},track) {
+  if (f.partial || !track.shoulders?.every(Boolean) || Math.abs(Math.log(f.s/track.s))>.12) return false;
+  const close=([x,y],[u,v])=>Math.hypot(
+    (x-f.x)/f.s-(u-track.x)/track.s,(y-f.y)/f.s-(v-track.y)/track.s)<.16;
+  return shoulders.every((p,i)=>close(p,track.shoulders[i])) &&
+    points.every((p,i)=>close(p,track.points[i]));
+}
+
+// A rejected estimate can disprove a pending hold even if the identical
+// X returns after the gap. Limit the reset to the affected shoulders.
+function interruptsHold(p,estimates,track) {
+  const shoulders=p.shoulderClaims ?? p.shoulders;
+  if (!track.shoulders?.every(Boolean) || !shoulders?.some(Boolean) ||
+      shoulders.some((s,i)=>s && distance(s,track.shoulders[i])>.22*track.s)) return false;
+  const arms=p.claims ?? p.arms;
+  if (arms?.some((joint,i)=>joint && distance(joint,track.points[i])>.16*track.s)) return true;
+  // A second arm within upper-arm reach makes the missing chain ambiguous.
+  return estimates.some(q=>q!==p && (q.claims ?? q.arms)?.some(joint=>
+    joint && track.shoulders.some(s=>distance(joint,s)<=1.32*track.s)));
 }
 
 // Predict only where to look for one previously moving, still visible
@@ -190,11 +232,18 @@ function independentPoses(poses) {
 // A pause, a competing person or a changed arm shape cancels prediction.
 function followsMotion(person, track, dt) {
   const {f,points}=person, v=track.motion;
-  if (!v || !f.candidate || f.partial || Math.abs(Math.log(f.s/track.s))>.08) return false;
+  if (!v || f.partial || Math.abs(Math.log(f.s/track.s))>.08) return false;
+  if (!f.candidate && !(track.latched && stillCrossed(f) && sameBody(person,track))) return false;
   const dx=f.x-track.x, dy=f.y-track.y;
   if (Math.hypot(dx-v.x*dt,dy-v.y*dt)>.14*f.s) return false;
   return points.every(([x,y],i)=>Math.hypot(
     x-track.points[i][0]-dx,y-track.points[i][1]-dy)<.10*f.s);
+}
+
+function rememberPose(track,{f,points,shoulders},time,predict) {
+  const dt=time-track.seen;
+  const motion=predict ? {x:(f.x-track.x)/dt,y:(f.y-track.y)/dt} : null;
+  Object.assign(track,{points,shoulders,motion,seen:time,x:f.x,y:f.y,s:f.s});
 }
 
 // Resolve both directions against the same previous frame. A nearby new
@@ -229,13 +278,17 @@ export class Detector {
     next.last=this.last;
     next.interval=this.interval;
     next.priorInterval=this.priorInterval;
+    const project=p=>p && [
+      (before.x-after.x+p[0]*before.w/width)*target.width/after.w,
+      (before.y-after.y+p[1]*before.h/height)*target.height/after.h,
+    ];
     for (const t of this.tracks) {
       if (!t.latched) continue;
-      const x=(before.x-after.x+t.x*before.w/width)*target.width/after.w;
-      const y=(before.y-after.y+t.y*before.h/height)*target.height/after.h;
+      const [x,y]=project([t.x,t.y]);
       // Even if it leaves the crop, retain this event until the normal
       // occlusion timeout. Never transfer unseen time to a newly visible X.
-      next.tracks.push({x,y,s:t.s*before.w/after.w*target.width/width,seen:t.seen,count:0,rest:t.rest,latched:true});
+      next.tracks.push({x,y,s:t.s*before.w/after.w*target.width/width,seen:t.seen,count:0,rest:t.rest,latched:true,
+        shoulders:t.shoulders?.map(project),points:t.points?.map(project)});
     }
     return next;
   }
@@ -258,28 +311,56 @@ export class Detector {
     this.last=time;
     this.tracks = this.tracks.filter(o => time-o.seen <= (o.latched ? 1.5 : maxGap)+epsilon);
     for (const o of this.tracks) if (time-o.seen>maxGap+epsilon) { o.rest=null; o.count=0; }
-    const people = independentPoses(poses)
-      .map(p => ({points:p.arms,f:features(p)})).filter(({f}) => f && f.s>=46);
+    const estimates=frameEstimates.get(poses) ?? poses;
+    const accepted=independentPoses(poses);
+    const rejected=estimates.filter(p=>!accepted.includes(p));
+    for (const track of this.tracks) {
+      if (track.count && !track.latched && rejected.some(p=>interruptsHold(p,estimates,track))) {
+        track.count=0;
+        track.motion=null;
+      }
+    }
+    const people = accepted.map(describe).filter(({f}) => f && f.s>=46);
     const events=[], active=[];
-    const solo = continuous && poses.length===1 && !poses[0].multiple && this.tracks.length===1;
+    const solo = continuous && estimates.length===1 && !estimates[0].multiple && this.tracks.length===1;
     const matched = associate(people,this.tracks,previous,dt,solo);
+    // A finger veto still excludes the entire observation. Only an
+    // unmatched, already signalled body can use the two complete chains.
+    // Test ownership against ALL estimates, including partial neighbours.
+    if (continuous && rejected.length && this.tracks.some(t=>t.latched)) {
+      const vetoed=independentPoses(estimates,true).filter(p=>rejected.includes(p))
+        .map(describe).filter(({f})=>f && f.s>=46 && stillCrossed(f));
+      for (const person of associate(vetoed,this.tracks,previous,dt,solo)) {
+        const {track}=person;
+        if (!track?.latched || track.seen!==previous || matched.some(p=>p.track===track) ||
+            !sameBody(person,track)) continue;
+        rememberPose(track,person,time,solo);
+        track.count=0;
+        track.rest=null;
+      }
+    }
     for (const person of matched) {
       const {points,f} = person;
       let track = person.track;
       if (!track) { track={count:0,rest:null,latched:false}; this.tracks.push(track); }
       const observed = continuous && track.seen===previous ? dt : 0;
+      const retained=track.latched && observed>0 && stillCrossed(f) && sameBody(person,track);
       // Require the same strict match after a skipped sample or a missing pose.
       if (track.count && observed===0 && !track.latched &&
           (Math.hypot(track.x-f.x,track.y-f.y)>.08*f.s ||
            Math.abs(Math.log(track.s/f.s))>.12 ||
            points.some((p,i)=>distance(p,track.points[i])>.16*f.s))) track.count=0;
-      track.motion=solo && observed>0 && track.count && f.candidate && !f.partial
-        ? {x:(f.x-track.x)/dt,y:(f.y-track.y)/dt} : null;
-      track.points=points;
-      Object.assign(track,{seen:time,x:f.x,y:f.y,s:f.s});
+      rememberPose(track,person,time,solo && observed>0 &&
+        (retained || (track.count && f.candidate && !f.partial)));
       const yes = f.candidate && score(f.vector,weights)>=threshold;
       if (!yes) {
         track.count=0;
+        // A low score breaks confirmation, but a complete, still crossed
+        // pose also breaks any release in progress for this same track.
+        if (retained || (track.latched && f.candidate && !f.partial)) {
+          track.rest=null;
+          continue;
+        }
         track.rest = track.rest===null ? 0 : track.rest+observed;
         if (track.rest+epsilon>=.85) track.latched=false;
         continue;

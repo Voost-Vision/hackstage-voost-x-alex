@@ -21,8 +21,10 @@ export async function install(name,file,path,expected) {
   }
 }
 
-export async function setup(heavy, add=install) {
-  if(heavy) return add('Pose Landmarker Heavy','pose-heavy.task','pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task',
+export async function setup(model, add=install) {
+  if(model==='full') return add('Pose Landmarker Full','pose-full.task','pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
+    '4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad');
+  if(model==='heavy'||model===true) return add('Pose Landmarker Heavy','pose-heavy.task','pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task',
     '64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b');
   await add('Pose Landmarker Lite','pose.task','pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
     '59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a');
@@ -31,5 +33,8 @@ export async function setup(heavy, add=install) {
 }
 
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
-  await setup(process.argv.includes('--heavy'));
+  const full=process.argv.includes('--full');
+  const heavy=process.argv.includes('--heavy');
+  if(full&&heavy)throw Error('Alege un singur model opțional, Full sau Heavy.');
+  await setup(full?'full':heavy?'heavy':'lite');
 }

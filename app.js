@@ -527,8 +527,8 @@ function monitor() {
     const pairs = landmarks.map((points,i) => ({
       landmarks:points, handedness:handedness?.[i]?.[0]?.categoryName, score:handedness?.[i]?.[0]?.score,
     }));
-    const hit = secondary.observe(sample.landmarks,pairs,width,pixels?.length/(4*width),sample.frame/1000,sample.primary);
-    const episode=episodes.observe(sample.frame,secondary.activePoints,!!hit);
+    const hit = secondary.observe(sample.landmarks,pairs,width,pixels?.length/(4*width),sample.frame/1000);
+    const episode=sample.primary.review(secondary.activePoints,!!hit);
     if (!episode || !pixels) return;
     // Keep the clean, exact frame the worker actually saw, not a later video
     // frame. This card has no automatic event index and no archive verdict.
@@ -692,26 +692,23 @@ function monitor() {
           if (!adjusting) {
             const sample = {frame};
             hands.sample(raw, data => checkHands(sample, data));
+            if (run?.recording) run.poseModel(pose.model.variant,Boolean(pose.warning),pose.select.value);
             const started = performance.now();
             const pixels = analysisFrame(video, analysis.crop, analysis.size, input);
             const {poses, people, landmarks} = pose.run(pixels, frame / 1000, canvas);
             const result = detector.observe(poses, frame / 1000);
             if (mode==='camera' && run?.recording) recent.observe(run.recordingMs,landmarks,result);
             sample.landmarks = landmarks;
-            // A single plausible Pose frame can disappear on the next
-            // sample. Only a sustained X suppresses the independent review.
-            sample.primary = result.active.some(item => item.sustained);
-            for (const active of result.active) {
-              if (active.sustained) episodes.observe(frame,active.points,false,true);
-            }
+            sample.primary = episodes.frame(frame,landmarks,raw.canvas,result);
             if (trackHands.checked && !compareOriginal) {
-              const hint=sleeves.observe(landmarks,raw,frame / 1000,sample.primary);
-              const episode=episodes.observe(frame,sleeves.activePoints,!!hint);
+              const hint=sleeves.observe(landmarks,raw,frame / 1000,false);
+              const episode=sample.primary.review(sleeves.activePoints,!!hint);
               if (episode) episode.card=suggest(frame,hint,capture(sourceFrame),true);
             }
             feedback(landmarks, result, frame / 1000);
             const elapsed = performance.now() - started;
-            observe(result, frame, time, result.visible < people);
+            if (run?.recording) run.analyzed(started,landmarks,result);
+            observe({...result,events:sample.primary.events}, frame, time, result.visible < people);
             hands.showPose(landmarks, canvas);
             if (analysis.record(elapsed)) showAnalysis();
             displayMotion(landmarks, result, frame);
@@ -880,7 +877,9 @@ function monitor() {
   async function start() {
     if (phase === 'loading' || phase === 'playing') return;
     if (phase === 'finished' || phase === 'stopped') reset(mode);
-    if (phase !== 'paused') beginArchive();
+    // Discard device lists requested before the click. Refresh again after access.
+    if (mode === 'camera') generation++;
+    else if (phase !== 'paused') beginArchive();
     const token = generation;
     if (mode !== 'demo') {
       controls('loading');
@@ -899,31 +898,55 @@ function monitor() {
           fail('Camera necesită acces prin HTTPS sau localhost și un browser cu permisiune pentru cameră.');
           return;
         }
-        // Finish GPU warm-up or the Lite fallback before REC. Phones still request access on click.
-        if (pose.automatic && pose.select.value === 'auto' && !pose.model) {
-          await preparePose('Se pregătește analiza X înainte de pornirea camerei…');
-          if (!current() || !pose.model) return;
-        }
-        notice('Se solicită acces la cameră…');
+        const selected = device.value;
+        const requestedPose = pose.select.value;
+        const specific = !['user','environment'].includes(selected);
+        const unavailable = specific
+          ? 'Camera selectată nu este disponibilă. Reconecteaz-o sau alege altă cameră.'
+          : 'Camera nu este disponibilă. Alege alt dispozitiv sau verifică dacă este folosită.';
+        // Re-enabling saving applies only to the next start, even during the permission prompt.
+        let save = local && saveTests.checked;
+        const cancelSave = () => { save = false; };
+        if (save) saveTests.addEventListener('change',cancelSave,{once:true});
+        let pendingStream;
         try {
-          const stream = await openCamera(navigator.mediaDevices, device.value, current);
-          if (token !== generation) {
-            stream.getTracks().forEach(track => track.stop());
+          // Finish GPU warm-up or the Lite fallback before REC. Phones still request access on click.
+          if (pose.automatic && (requestedPose === 'auto' || requestedPose === 'full') && !pose.model) {
+            await preparePose('Se pregătește analiza X înainte de pornirea camerei…');
+            if (!current() || !pose.model) return;
+          }
+          notice('Se solicită acces la cameră…');
+          pendingStream = await openCamera(navigator.mediaDevices, selected, current);
+          if (!current()) return;
+          const track = pendingStream.getVideoTracks()[0];
+          const actual = specific && track?.getSettings?.()?.deviceId;
+          if (!track || track.readyState === 'ended' || (actual && actual !== selected)) {
+            fail(unavailable);
             return;
           }
-          video.srcObject = stream;
-          run?.camera(stream);
+          device.value = selected;
+          video.srcObject = pendingStream;
+          pendingStream = null;
+          if (save) beginArchive();
+          run?.camera(video.srcObject);
+          // Full can reset the selector to Lite before REC. Keep the original choice for diagnostics.
+          if (requestedPose === 'full' && pose.model && run?.recording) {
+            run.poseModel(pose.model.variant,Boolean(pose.warning),requestedPose);
+          }
           recordingControls();
-          showCameraZoom(stream.getVideoTracks()[0]);
-          stream.getVideoTracks()[0].onended = () => {
+          showCameraZoom(track);
+          track.onended = () => {
             if (token === generation) fail('Camera s-a deconectat. Verifică dispozitivul și repornește camera.');
           };
           listCameras(token);
         } catch (error) {
           if (token === generation) fail(error.name === 'NotAllowedError'
             ? 'Acces refuzat. Permite accesul la cameră în setările browserului și reîncearcă.'
-            : 'Camera nu este disponibilă. Alege alt dispozitiv sau verifică dacă este folosită.');
+            : unavailable);
           return;
+        } finally {
+          if (save) saveTests.removeEventListener('change',cancelSave);
+          pendingStream?.getTracks().forEach(track => track.stop());
         }
       }
       if (!pose.model) {
